@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="1.0.0">
+<meta name="app-version" content="1.1.0">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -690,6 +690,20 @@
     .toolbar .list-search { flex: 1 1 100%; width: auto; }
     .doc-wrap .bomdoc { min-width: 640px; }
   }
+  /* (1.1) "Did you mean" codes; products picked as chips */
+  .meant { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--ink-soft); }
+  .meant-btn { display: inline-flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--copper); background: var(--copper-soft); color: var(--copper-ink); max-width: 100%; }
+  .meant-btn b { font-size: 12px; } .meant-btn small { font-size: 11px; color: var(--ink-soft); white-space: normal; }
+  .meant-btn:hover { background: var(--panel); }
+  .fg-pick { display: flex; flex-direction: column; gap: 8px; }
+  .fg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fg-chips:empty { display: none; }
+  .fg-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; }
+  .fg-chip small { font-weight: 500; font-size: 11.5px; color: var(--ink-soft); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fg-chip button { width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-soft); }
+  .fg-chip button:hover { background: var(--panel); color: var(--bad-ink); }
+  .fg-chip button .icon { width: 14px; height: 14px; }
+  input[style*="uppercase"]::placeholder { text-transform: none; }
 
 </style>
 <style>
@@ -1357,7 +1371,7 @@ var CalgasFiles = (function () {
    time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const PL_API_URL = 'https://script.google.com/macros/s/AKfycbx34vs_O8K17VNUdcvSLzxNszm72kPRAaQizw3mdMg90LiY-Q7_QQw5t90JuTqbzgIP/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Product-Library/';
@@ -2296,7 +2310,7 @@ function renderProduct(r) {
         ${boms.filter(b => k.drafts || b.Status === 'Released' || b.Status === 'Superseded').map(b => `<tr data-act="go" data-h="${q('bom', b.BOM_ID)}"><td><span class="rev-tag">Rev ${esc(b.Rev)}</span></td><td>${bomBadge(b).replace(/<span class="rev-tag">[^<]*<\/span> /, '')}</td><td>${esc(bomDate(b.BOM_Date))}</td>
           <td>${esc(nameOf(b.Created_By))}<span class="cell-note">${esc(day(b.Created_At))}</span></td><td>${b.Released_At ? esc(nameOf(b.Released_By)) + `<span class="cell-note">${esc(day(b.Released_At))}</span>` : ''}</td><td class="wrap">${esc(b.Change_Note || '')}</td></tr>`).join('')}
         </tbody></table></div></div></div>` : ''}
-    ${k.drawings ? `<div class="section"><h3><span class="grow">Drawings</span>${k.edit ? `<button class="btn btn-ghost btn-sm" data-act="new-drawing" data-fg="${esc(fg)}">${ico('upload')}Upload a drawing</button>` : ''}</h3>${drawingTable(drawings, 'pdrw')}</div>` : ''}
+    ${k.drawings ? `<div class="section"><h3><span class="grow">Drawings</span>${k.edit ? `<button class="btn btn-ghost btn-sm" data-act="link-drawing" data-fg="${esc(fg)}">${ico('copy')}Link a drawing</button><button class="btn btn-ghost btn-sm" data-act="new-drawing" data-fg="${esc(fg)}">${ico('upload')}Upload a drawing</button>` : ''}</h3>${drawingTable(drawings, 'pdrw')}</div>` : ''}
     ${batches.length ? `<div class="section"><h3>Batches</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Batch</th><th>Opened</th><th class="num">Qty</th><th>Order</th><th>BOM</th><th>Material</th></tr></thead><tbody>
         ${batches.map(b => { const bom = batchBom(b); return `<tr data-act="go" data-h="${q('batch', b.no)}"><td class="mono">${esc(b.no)}</td><td>${esc(day(b.created))}</td><td class="num">${fmtNum(b.qty)}</td><td>${esc(b.orderNo || '')}</td><td>${bom ? `<span class="rev-tag">Rev ${esc(bom.Rev)}</span>` : '—'}</td><td>${ms(batchState(b))}</td></tr>`; }).join('')}
         </tbody></table></div></div></div>` : ''}
@@ -2784,6 +2798,41 @@ function datalists() {
     <datalist id="typeList">${PRODUCT_TYPES.map(t => `<option value="${esc(t)}"></option>`).join('')}</datalist>
     <datalist id="fgList">${S.D.products.filter(p => p.active !== false).map(p => `<option value="${esc(p.code)}" label="${esc((p.fgId ? p.fgId + ' · ' : '') + p.name)}"></option>`).join('')}</datalist>`;
 }
+/* ---------- a code that isn't there, and the codes it may mean ----------
+   The same rules as the server (suggestCodes_ / suggestFg_): a letter wrong,
+   missed, added or two swapped (two mistakes allowed, three in a long code),
+   or the same description / product name / FG ID. */
+function editDistance(a, b) {
+  if (a === b) return 0;
+  const m = a.length, n = b.length, d = [];
+  for (let i = 0; i <= m; i++) d[i] = [i];
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[m][n];
+}
+const squash = (v) => U(v).replace(/[\s\-_.,\/()]+/g, '');
+function suggestFrom(list, code, text, idOf) {
+  const c = U(code).replace(/\s+/g, ''), cs = squash(code), ts = squash(text), limit = c.length > 12 ? 3 : 2, out = [];
+  list.forEach(x => {
+    let score = 99, why = '';
+    if (c && c !== 'TBC') { const d = squash(x.code) === cs ? 0 : editDistance(c, U(x.code)); if (d <= limit) { score = d; why = d === 0 ? 'same code' : d === 1 ? 'one letter different' : d + ' letters different'; } }
+    if (ts && squash(x.name) === ts) { score = Math.min(score, 0.5) - (score < 99 ? 0.3 : 0); why = why ? why + ', same ' + (idOf ? 'product name' : 'description') : 'same ' + (idOf ? 'product name' : 'description'); }
+    if (idOf && idOf.id && U(x.fgId) === U(idOf.id)) { score = Math.min(score, 0.7) - (why ? 0.1 : 0); why = why ? why + ', same FG ID' : 'same FG ID'; }
+    if (score < 99) out.push(Object.assign({ score, why }, x));
+  });
+  return out.sort((a, b) => a.score - b.score || azCmp(a.code, b.code)).slice(0, 3);
+}
+function suggestRm(code, desc) { return suggestFrom(S.D.rm.filter(r => r.active !== false), code, desc); }
+function suggestFg(code, name, fgId) { return suggestFrom(S.D.products.filter(p => p.active !== false), code, name, { id: fgId }); }
+// "Did you mean" buttons; data-ed / data-code tell the form what to use.
+function meantButtons(list, act, extra) {
+  if (!list.length) return '';
+  return `<div class="meant"><span>Did you mean</span>${list.map(x => `<button type="button" class="meant-btn" data-ed="${act}" data-code="${esc(x.code)}" ${extra || ''} title="${esc(x.why)}"><b class="mono">${esc(x.code)}</b><small>${esc(x.name)}${x.fgId ? ' · ' + esc(x.fgId) : ''} · ${esc(x.why)}</small></button>`).join('')}</div>`;
+}
+
 async function after(save, okMsg, hash) {
   // A save shows at once; the full refresh behind it brings the rest.
   savedLocal();
@@ -2838,7 +2887,7 @@ function openBomEditor(opts) {
     if (!c) return '';
     if (c === 'TBC') return '<div class="hint warn">No RM code yet</div>';
     const rm = S.by.rm[c];
-    if (!rm) return '<div class="hint warn">Not in RM Master</div>';
+    if (!rm) return '<div class="hint warn">Not in RM Master</div>' + meantButtons(suggestRm(c, l.desc), 'use');
     if (rm.active === false) return '<div class="hint warn">Retired in RM Master</div>';
     return `<div class="hint">${fmtQ(rm.balance)} ${esc(rm.unit)} in stock</div>`;
   };
@@ -2863,7 +2912,7 @@ function openBomEditor(opts) {
       const d = tr.querySelector('[data-f=desc]'), u = tr.querySelector('[data-f=unit]');
       if (rm) { l.desc = rm.name; l.unit = rm.unit; d.value = rm.name; u.value = rm.unit; d.readOnly = true; u.readOnly = !!rm.unit; }
       else { d.readOnly = false; u.readOnly = false; }
-      const h = tr.querySelector('.code .hint'); if (h) h.remove();
+      tr.querySelectorAll('.code .hint, .code .meant').forEach(x => x.remove());
       tr.querySelector('.code').insertAdjacentHTML('beforeend', rowHint(l));
       count();
     }
@@ -2871,6 +2920,12 @@ function openBomEditor(opts) {
   m.el.addEventListener('click', async e => {
     const b = e.target.closest('[data-ed]'); if (!b) return;
     const a = b.dataset.ed, tr = b.closest('tr'), i = tr ? Number(tr.dataset.i) : -1;
+    if (a === 'use') {
+      const rm = S.by.rm[U(b.dataset.code)];
+      Object.assign(lines[i], { code: rm.code, desc: rm.name, unit: rm.unit });
+      draw(); return;
+    }
+    if (a === 'usefg') { const f = $('#edFg', m.el); f.value = b.dataset.code; f.dispatchEvent(new Event('input', { bubbles: true })); return; }
     if (a === 'add') { lines.push({ code: '', desc: '', unit: '', qty: '', remarks: '' }); draw(); const ins = tb.querySelectorAll('[data-f=code]'); ins[ins.length - 1].focus(); return; }
     if (a === 'del') { lines.splice(i, 1); if (!lines.length) lines.push({ code: '', desc: '', unit: '', qty: '', remarks: '' }); draw(); return; }
     if (a === 'up' && i > 0) { lines.splice(i - 1, 0, lines.splice(i, 1)[0]); draw(); return; }
@@ -2905,7 +2960,7 @@ function openBomEditor(opts) {
     const show = () => {
       const c = U(fgIn.value), pr = S.by.product[c], h = $('#edFgHint', m.el);
       if (!c) { h.textContent = ''; return; }
-      if (!pr) { h.innerHTML = '<span class="hint warn">Not in the FG register</span>'; return; }
+      if (!pr) { h.innerHTML = '<span class="hint warn">Not in the FG register</span>' + meantButtons(suggestFg(c, $('#edName', m.el).value), 'usefg'); return; }
       const r2 = S.by.released[c], o2 = S.by.open[c];
       h.textContent = pr.name + (pr.fgId ? ' · ' + pr.fgId : '') + (o2 ? ' — already has a draft, Rev ' + o2.Rev : r2 ? ' — this makes Rev ' + String(num(r2.Rev) + 1).padStart(2, '0') : ' — this makes Rev 01');
       if (!$('#edName', m.el).value || $('#edName', m.el)._auto) { $('#edName', m.el).value = pr.name; $('#edName', m.el)._auto = true; }
@@ -3031,16 +3086,18 @@ function openDrawingForm(opts) {
       <div class="field"><label for="dwNo">Drawing no. <span class="req">*</span></label><input id="dwNo" value="${esc(base ? base.Drawing_No : '')}" ${base ? 'readonly' : ''} placeholder="CMPL/DRG/SSB-001" style="text-transform:uppercase"></div>
       <div class="field"><label for="dwRev">Rev <span class="req">*</span></label><input id="dwRev" value="${esc(nextRev)}" style="text-transform:uppercase"></div>
       <div class="field full"><label for="dwTitle">Title <span class="req">*</span></label><input id="dwTitle" value="${esc(base ? base.Title : '')}" style="text-transform:uppercase"></div>
-      <div class="field full"><label for="dwFg">Products (FG codes)</label><input id="dwFg" value="${esc(base ? base.FG_Codes : opts.fg || '')}" placeholder="CMCHD25K400L278E, CMCHD28.1K440L278E" style="text-transform:uppercase"><div class="hint">Separate with commas. Leave empty for a drawing shared by many products (a box, a bracket).</div></div>
+      <div class="field full"><label for="dwFgIn">Products (FG codes)</label><div id="dwFgPick"></div><div class="hint">Add every product the drawing is for. Leave empty for a part shared by many products (a box, a bracket).</div></div>
       <div class="field"><label for="dwSheets">Sheets</label><input id="dwSheets" value="${esc(base ? base.Sheets : '1')}" inputmode="numeric"></div>
       <div class="field"><label for="dwNotes">Notes</label><input id="dwNotes" maxlength="500" value=""></div>
       <div class="field full"><label>Drawing (PDF) <span class="req">*</span></label><div class="file-pick"><input type="file" id="dwPdf" accept="application/pdf,.pdf"></div></div>
       <div class="field full"><label>Source file <span class="muted" style="font-weight:400;text-transform:none">(DWG, optional — only Design can download it)</span></label><div class="file-pick"><input type="file" id="dwSrc" accept=".dwg,.dxf,.dwt,.step,.stp,.zip"></div></div>
     </div><div class="form-error" id="dwErr"></div></div>
     <div class="modal-foot"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-ok>${ico('upload')}Upload</button></div>`);
+  const picker = fgPicker($('#dwFgPick', m.el), splitFg(base ? base.FG_Codes : opts.fg || ''), 'dwFgIn');
   $('[data-ok]', m.el).addEventListener('click', async (e) => {
     const err = $('#dwErr', m.el); err.textContent = '';
-    const d = { drawingNo: $('#dwNo', m.el).value.trim(), rev: $('#dwRev', m.el).value.trim(), title: $('#dwTitle', m.el).value.trim(), fgCodes: $('#dwFg', m.el).value, sheets: $('#dwSheets', m.el).value.trim(), notes: $('#dwNotes', m.el).value };
+    if (picker.pending()) { err.textContent = picker.pending() + ' is not in the FG register — pick it from the list.'; return; }
+    const d = { drawingNo: $('#dwNo', m.el).value.trim(), rev: $('#dwRev', m.el).value.trim(), title: $('#dwTitle', m.el).value.trim(), fgCodes: picker.list().join(', '), sheets: $('#dwSheets', m.el).value.trim(), notes: $('#dwNotes', m.el).value };
     if (!d.drawingNo || !d.title) { err.textContent = 'Enter the drawing number and title.'; return; }
     const unknown = splitFg(d.fgCodes).filter(f => !S.by.product[f]);
     if (unknown.length && can().all) { err.textContent = 'Not in the FG register: ' + unknown.join(', ') + '.'; return; }
@@ -3056,6 +3113,52 @@ function openDrawingForm(opts) {
     } catch (x) { err.textContent = x.message; } finally { done(); }
   });
 }
+// Several FG codes picked from the register, shown as chips.
+function fgPicker(el, initial, inputId) {
+  const list = (initial || []).slice();
+  el.innerHTML = `<div class="fg-pick"><div class="fg-chips"></div><input id="${inputId}" list="fgList" placeholder="Type an FG code, FG ID or name, and pick it" autocomplete="off" style="text-transform:uppercase"><div class="fg-meant"></div></div>`;
+  const chips = $('.fg-chips', el), inp = $('input', el), meant = $('.fg-meant', el);
+  const draw = () => { chips.innerHTML = list.map(f => `<span class="chip on fg-chip"><b class="mono">${esc(f)}</b><small>${esc(productName(f) || '')}</small><button type="button" data-rm="${esc(f)}" aria-label="Remove ${esc(f)}">${ico('x')}</button></span>`).join(''); };
+  const add = (f) => { f = U(f); if (f && S.by.product[f] && list.indexOf(f) === -1) list.push(f); inp.value = ''; meant.innerHTML = ''; draw(); el.closest('.modal-bg') && (el.closest('.modal-bg')._dirty = true); };
+  inp.addEventListener('input', () => {
+    const v = U(inp.value);
+    if (S.by.product[v]) { add(v); return; }
+    // An FG ID typed in full picks its product too.
+    const byId = S.D.products.find(p => U(p.fgId) === v); if (byId) { add(byId.code); return; }
+    meant.innerHTML = v.length >= 6 ? meantButtons(suggestFg(v, v, v), 'pickfg') : '';
+  });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const v = U(inp.value); if (S.by.product[v]) add(v); } });
+  el.addEventListener('click', e => {
+    const r = e.target.closest('[data-rm]'); if (r) { list.splice(list.indexOf(r.dataset.rm), 1); draw(); return; }
+    const m = e.target.closest('[data-ed="pickfg"]'); if (m) add(m.dataset.code);
+  });
+  draw();
+  return { list: () => list.slice(), pending: () => U(inp.value) && !S.by.product[U(inp.value)] ? U(inp.value) : '' };
+}
+// A drawing already in the register, linked to one more product.
+function openLinkDrawing(fg) {
+  const all = S.D.drawings.filter(d => d.Status !== 'Superseded' && splitFg(d.FG_Codes).indexOf(U(fg)) === -1);
+  const m = openModal(modalHead('Drawings', 'Link a drawing to ' + U(fg), 'For a drawing that covers several products: it is added to this one too, without uploading it again.') +
+    `<div class="modal-body"><div class="search" style="width:100%"><svg class="icon"><use href="#i-search"/></svg><input id="lkQ" placeholder="Find a drawing number, title or product" autocomplete="off"></div>
+      <div class="rows card" id="lkList" style="max-height:52vh;overflow:auto"></div><div class="form-error" id="lkErr"></div></div>
+    <div class="modal-foot"><button class="btn btn-ghost" data-close>Cancel</button></div>`, { wide: true });
+  const drawList = () => {
+    const qv = $('#lkQ', m.el).value;
+    const rows = all.filter(d => matches([d.Drawing_No, d.Title, d.FG_Codes, d.Rev].join(' '), qv)).sort((a, b) => azCmp(a.Drawing_No, b.Drawing_No));
+    $('#lkList', m.el).innerHTML = rows.map(d => `<div class="row" style="cursor:default"><div class="r-main"><b class="mono">${esc(d.Drawing_No)}</b> <span class="rev-tag">${esc(d.Rev)}</span> <span class="badge ${d.Status === 'Released' ? 'b-ok' : 'b-muted'}">${esc(d.Status)}</span><small>${esc(d.Title)}${d.FG_Codes ? ' · now for ' + esc(d.FG_Codes) : ''}</small></div><button class="btn btn-primary btn-sm" data-link="${esc(d.Drawing_ID)}">Link</button></div>`).join('')
+      || '<div class="empty">No other drawings' + (qv ? ' match' : '') + '.</div>';
+  };
+  $('#lkQ', m.el).addEventListener('input', debounce(drawList, 120));
+  $('#lkList', m.el).addEventListener('click', async e => {
+    const b = e.target.closest('[data-link]'); if (!b) return;
+    const done = btnBusy(b, 'Linking…');
+    try { const r = await api('linkDrawing', { id: b.dataset.link, add: [U(fg)] }); upsertLocal('drawings', r.drawing, 'Drawing_ID'); m.close(); after(true, r.drawing.Drawing_No + ' is now linked to ' + U(fg) + '.'); }
+    catch (x) { $('#lkErr', m.el).textContent = x.message; done(); }
+  });
+  drawList(); setTimeout(() => $('#lkQ', m.el).focus(), 50);
+}
+ACT['link-drawing'] = (el) => openLinkDrawing(el.dataset.fg);
+
 S.files = {};
 async function getFile(id, which) {
   const key = id + ':' + (which || 'pdf');
@@ -3069,13 +3172,15 @@ function download(file) { const a = document.createElement('a'); a.href = file.u
 function openDrawingViewer(id) {
   const d = S.by.drawing[id], k = can(); if (!d) return;
   const m = openModal(modalHead(d.Drawing_No + ' · Rev ' + d.Rev, d.Title, `${esc(d.Status)}${d.FG_Codes ? ' · ' + esc(d.FG_Codes) : ''}${d.Sheets ? ' · ' + plural(num(d.Sheets), 'sheet') : ''}`) +
-    `<div class="modal-body"><div id="dwView" class="empty"><span class="spin"></span> Opening the drawing…</div>${d.Notes ? `<p class="muted" style="margin:0">${esc(d.Notes)}</p>` : ''}</div>
+    `<div class="modal-body"><div id="dwView" class="empty"><span class="spin"></span> Opening the drawing…</div>${d.Notes ? `<p class="muted" style="margin:0">${esc(d.Notes)}</p>` : ''}
+      ${k.edit ? datalists() + `<div class="field"><label>Products this drawing is for</label><div id="dwLinks"></div><div class="hint">Add or take away a product; the drawing itself doesn’t change.</div><div style="margin-top:8px"><button class="btn btn-ghost btn-sm" data-dw="links">Save products</button></div></div>` : ''}</div>
     <div class="modal-foot">${k.edit && d.Status === 'Draft' ? `<button class="btn btn-soft-bad" data-dw="del">${ico('trash')}Delete draft</button>` : ''}<span class="grow"></span>
       ${k.drafts && d.Source_File_ID ? `<button class="btn btn-ghost" data-dw="src">${ico('download')}${esc(d.Source_Name || 'Source file')}</button>` : ''}
       <button class="btn btn-ghost" data-dw="dl">${ico('download')}Download PDF</button><button class="btn btn-ghost" data-dw="tab">Open in a new tab</button>
       ${k.edit && d.Status !== 'Draft' && !S.D.drawings.some(x => x.Drawing_No === d.Drawing_No && x.Status === 'Draft') ? `<button class="btn btn-ghost" data-dw="next">${ico('upload')}Next revision</button>` : ''}
       ${k.release && d.Status === 'Draft' ? `<button class="btn btn-primary" data-dw="rel">${ico('check')}Release</button>` : ''}</div>`, { wide: true });
   let file = null;
+  const links = k.edit ? fgPicker($('#dwLinks', m.el), splitFg(d.FG_Codes), 'dwLinkIn') : null;
   getFile(d.Drawing_ID).then(f => { file = f; const v = $('#dwView', m.el); if (v) v.outerHTML = `<iframe class="pdf-frame" src="${f.url}" title="${esc(d.Drawing_No)}"></iframe>`; })
     .catch(e => { const v = $('#dwView', m.el); if (v) v.innerHTML = `<div class="form-error">${esc(e.message)}</div>`; });
   m.el.addEventListener('click', async e => {
@@ -3085,6 +3190,12 @@ function openDrawingViewer(id) {
       if (a === 'dl' || a === 'tab') { const f = file || await getFile(d.Drawing_ID); if (a === 'dl') download(f); else window.open(f.url, '_blank', 'noopener'); }
       if (a === 'src') { const done = btnBusy(b, 'Getting it…'); try { download(await getFile(d.Drawing_ID, 'source')); } finally { done(); } }
       if (a === 'next') { m.close(); openDrawingForm({ from: d }); }
+      if (a === 'links') {
+        if (links.pending()) { toast(links.pending() + ' is not in the FG register — pick it from the list.', true); return; }
+        const now = links.list(), was = splitFg(d.FG_Codes);
+        const r = await api('linkDrawing', { id: d.Drawing_ID, add: now.filter(f => was.indexOf(f) === -1), remove: was.filter(f => now.indexOf(f) === -1) });
+        upsertLocal('drawings', r.drawing, 'Drawing_ID'); m.close(); after(true, r.drawing.Drawing_No + ': products saved.');
+      }
       if (a === 'rel') {
         if (!await confirmBox('Release ' + d.Drawing_No + ' Rev ' + d.Rev + '? Production will see it; an earlier released revision is superseded.', { title: 'Release drawing', ok: 'Release' })) return;
         const r = await api('releaseDrawing', { id: d.Drawing_ID });
@@ -3104,36 +3215,68 @@ function openDrawingViewer(id) {
 function renderImport() {
   setTitle('Product Library', 'Import BOMs');
   const k = can(), p = S.view.imp || {};
+  const fix = p.fix || {}, fgFix = p.fgFix || {};
+  // Codes not in RM Master, across every tab, with what each tab's sheet says.
+  const unk = {};
+  (p.preview ? p.preview.results : []).forEach(r => (r.unknown || []).forEach(u => { const x = unk[u.code] = unk[u.code] || Object.assign({ tabs: [] }, u); x.tabs.push(r.sheet); }));
+  Object.keys(fix).forEach(c => { if (!unk[c]) unk[c] = { code: c, desc: '', suggestions: [], tabs: [], fixed: true }; });
+  const codes = Object.keys(unk).sort(azCmp);
+  const fgSel = (r) => `<select class="input imp-fg" data-sheet="${esc(r.sheet)}" style="min-height:34px;padding:5px 30px 5px 8px;font-size:12.5px">
+      <option value="">Skip this tab</option>${(r.fgSuggestions || []).map(x => `<option value="${esc(x.code)}" ${fgFix[r.sheet] === x.code ? 'selected' : ''}>Use ${esc(x.code)} — ${esc(x.why)}</option>`).join('')}
+      ${fgFix[r.sheet] && !(r.fgSuggestions || []).some(x => x.code === fgFix[r.sheet]) ? `<option value="${esc(fgFix[r.sheet])}" selected>Use ${esc(fgFix[r.sheet])}</option>` : ''}</select>`;
+  const willMake = (r) => { const rel = S.by.released[U(r.fg)], open = S.by.open[U(r.fg)]; return open ? `<span class="ms low">Updates draft Rev ${esc(open.Rev)}</span>` : `<span class="ms ok">Rev ${esc(rel ? String(num(rel.Rev) + 1).padStart(2, '0') : '01')}</span>`; };
   return `<div class="card card-pad" style="max-width:980px">
       <p class="muted" style="margin-top:0">Each tab of the sheet in the BOM library layout — Product Name, FG Code, Customer, FG ID, Product Type and Date at the top, then the S. No. table down to Fixed Cost — becomes a draft for its FG code. Descriptions and units come from RM Master where the code exists. Prices in the sheet are not read.</p>
       <div class="field"><label for="impUrl">Link of the BOM sheet</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="impUrl" style="flex:1;min-width:260px" value="${esc(p.url || '')}" placeholder="https://docs.google.com/spreadsheets/d/…"><button class="btn btn-ghost" data-act="imp-read">${ico('sheet')}Read the sheet</button></div>
         <div class="hint">A sheet that isn’t yours: share it with noreply@calgas.in (Viewer is enough).</div></div>
       <div class="form-error" id="impErr" style="margin-top:12px"></div></div>
     ${p.preview ? `<div class="section"><h3>${esc(p.preview.title)}</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tab</th><th>FG code</th><th>Product</th><th class="num">Items</th><th>Will make</th><th>Notes</th></tr></thead><tbody>
-      ${p.preview.results.map(r => `<tr class="static imp-row"><td>${esc(r.sheet)}</td><td class="code">${esc(r.fg || '—')}${r.fgId ? `<span class="cell-note">${esc(r.fgId)}</span>` : ''}</td><td class="wrap">${esc(r.name || '')}</td><td class="num">${r.items || ''}</td>
-        <td>${r.skip ? `<span class="ms short">Skipped</span><span class="cell-note">${esc(r.skip)}</span>` : r.draft ? `<span class="ms low">Updates draft Rev ${esc(r.draft)}</span>` : `<span class="ms ok">Rev ${esc(S.by.released[U(r.fg)] ? String(num(S.by.released[U(r.fg)].Rev) + 1).padStart(2, '0') : '01')}</span>`}</td>
-        <td class="wrap" style="font-size:12px">${(r.notes || []).map(esc).join('<br>')}</td></tr>`).join('')}
+      ${p.preview.results.map(r => `<tr class="static imp-row"><td>${esc(r.sheet)}</td><td class="code">${esc(r.fg || '—')}${r.sheetFg ? `<span class="cell-note">Sheet says ${esc(r.sheetFg)}</span>` : ''}${r.fgId ? `<span class="cell-note">${esc(r.fgId)} in the sheet</span>` : ''}</td><td class="wrap">${esc(r.name || '')}</td><td class="num">${r.items || ''}</td>
+        <td>${r.skip ? `<span class="ms short">Skipped</span><span class="cell-note">${esc(r.skip)}</span>${r.fgSuggestions ? `<div style="margin-top:6px">${r.fgSuggestions.length ? fgSel(r) : '<span class="cell-note">No FG code close to it — make it in Stock Management → Part codes.</span>'}</div>` : ''}` : willMake(r)}</td>
+        <td class="wrap" style="font-size:12px">${(r.fixed || []).length ? `<b>Changed: ${r.fixed.map(esc).join(', ')}</b><br>` : ''}${(r.notes || []).map(esc).join('<br>')}</td></tr>`).join('')}
       </tbody></table></div></div>
+      ${codes.length ? `<div class="section"><h3>Codes not in RM Master</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Code in the sheet</th><th>Description in the sheet</th><th>Tabs</th><th>Use</th></tr></thead><tbody>
+        ${codes.map(c => { const u = unk[c], sel = fix[c] || ''; return `<tr class="static"><td class="code">${esc(c)}</td><td class="wrap">${esc(u.desc)}</td><td style="font-size:12px">${esc(u.tabs.length ? u.tabs.length + ' of ' + p.preview.results.length : '')}</td>
+          <td><select class="input imp-fix" data-code="${esc(c)}" style="min-height:34px;padding:5px 30px 5px 8px;font-size:12.5px;max-width:420px">
+            <option value="" ${!sel ? 'selected' : ''}>Keep ${esc(c)} — make it in Part codes later</option>
+            ${u.suggestions.map(x => `<option value="${esc(x.code)}" ${sel === x.code ? 'selected' : ''}>Use ${esc(x.code)} · ${esc(x.name)} — ${esc(x.why)}</option>`).join('')}
+            ${sel && sel !== 'TBC' && !u.suggestions.some(x => x.code === sel) ? `<option value="${esc(sel)}" selected>Use ${esc(sel)}</option>` : ''}
+            <option value="TBC" ${sel === 'TBC' ? 'selected' : ''}>No code yet (TBC), keep the description</option></select></td></tr>`; }).join('')}
+        </tbody></table></div></div><p class="hint" style="margin:8px 2px 0">A code one letter different is most likely a typing mistake in the sheet. Your choice applies to every tab that has the code, and the preview is checked again.</p></div>` : ''}
       ${p.preview.results.some(r => !r.skip) ? `<div class="card card-pad" style="margin-top:12px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
         ${k.release ? `<div class="field" style="flex:1;min-width:240px"><label for="impNote">What changed <span class="muted" style="font-weight:400;text-transform:none">(if released now)</span></label><input class="input" id="impNote" value="First issue"></div>` : '<span class="grow"></span>'}
         <button class="btn btn-ghost" data-act="imp-go" data-rel="0">Import as drafts</button>${k.release ? `<button class="btn btn-primary" data-act="imp-go" data-rel="1">${ico('check')}Import and release</button>` : ''}</div>` : ''}</div>` : ''}
     ${p.done ? `<div class="section"><div class="notice info">${ico('check')}<div>${p.done.made.map(x => `<a class="mono" href="${q('bom', x.id)}">${esc(x.fg)} Rev ${esc(x.rev)}</a> ${esc(x.status.toLowerCase())}`).join(' · ') || 'Nothing imported.'}${p.done.skipped.length ? '<br>Skipped: ' + p.done.skipped.map(s => esc(s.sheet + ' — ' + s.why)).join('; ') : ''}</div></div></div>` : ''}`;
 }
+afterRender.import = () => {
+  // A pick changes what is imported; the preview is read again with it.
+  $$('.imp-fix, .imp-fg').forEach(sel => sel.addEventListener('change', async () => {
+    const p = S.view.imp; p.fix = p.fix || {}; p.fgFix = p.fgFix || {};
+    if (sel.classList.contains('imp-fix')) { if (sel.value) p.fix[sel.dataset.code] = sel.value; else delete p.fix[sel.dataset.code]; }
+    else { if (sel.value) p.fgFix[sel.dataset.sheet] = sel.value; else delete p.fgFix[sel.dataset.sheet]; }
+    $$('.imp-fix, .imp-fg').forEach(x => { x.disabled = true; });
+    topLoad(true);
+    try { p.preview = await api('importBoms', { url: p.url, preview: true, fix: p.fix, fgFix: p.fgFix }); render(); }
+    catch (e) { toast(e.message, true); $$('.imp-fix, .imp-fg').forEach(x => { x.disabled = false; }); }
+    finally { topLoad(false); }
+  }));
+};
 ACT['imp-read'] = async (el) => {
   const url = $('#impUrl').value.trim(), err = $('#impErr');
   err.textContent = '';
   if (!url) { err.textContent = 'Paste the link of the sheet.'; return; }
   const done = btnBusy(el, 'Reading…');
-  try { const r = await api('importBoms', { url, preview: true }); S.view.imp = { url, preview: r }; render(); }
+  try { const r = await api('importBoms', { url, preview: true }); S.view.imp = { url, preview: r, fix: {}, fgFix: {} }; render(); }
   catch (e) { err.textContent = e.message; } finally { done(); }
 };
 ACT['imp-go'] = async (el) => {
   const p = S.view.imp, rel = el.dataset.rel === '1';
   const n = p.preview.results.filter(r => !r.skip).length;
-  if (!await confirmBox((rel ? 'Import and release ' : 'Import ') + plural(n, 'BOM') + (rel ? '? Each becomes the released BOM of its product.' : ' as drafts?'), { title: 'Import BOMs', ok: rel ? 'Import and release' : 'Import' })) return;
+  const changes = Object.keys(p.fix || {}).length + Object.keys(p.fgFix || {}).length;
+  if (!await confirmBox((rel ? 'Import and release ' : 'Import ') + plural(n, 'BOM') + (changes ? ', with ' + plural(changes, 'code') + ' corrected' : '') + (rel ? '? Each becomes the released BOM of its product.' : ' as drafts?'), { title: 'Import BOMs', ok: rel ? 'Import and release' : 'Import' })) return;
   const done = btnBusy(el, 'Importing…');
   try {
-    const r = await api('importBoms', { url: p.url, release: rel, change: rel && $('#impNote') ? $('#impNote').value : '' });
+    const r = await api('importBoms', { url: p.url, release: rel, change: rel && $('#impNote') ? $('#impNote').value : '', fix: p.fix || {}, fgFix: p.fgFix || {} });
     S.view.imp = { url: p.url, done: r };
     await refresh(true);
     toast(plural(r.made.length, 'BOM') + (rel ? ' released.' : ' imported as drafts.'), 'ok');
