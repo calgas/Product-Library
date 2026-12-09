@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="1.1.0">
+<meta name="app-version" content="1.2.0">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -705,6 +705,37 @@
   .fg-chip button .icon { width: 14px; height: 14px; }
   input[style*="uppercase"]::placeholder { text-transform: none; }
 
+  /* Make a BOM (1.2) */
+  .gen-grid { display: grid; grid-template-columns: minmax(340px, 440px) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .gen-form .field input, .gen-form .field select { min-width: 0; width: 100%; }
+  .gen-form { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 8px; max-height: calc(100vh - 120px); overflow: auto; }
+  .gen-form .fsec { margin-top: 6px; }
+  .form-grid.g3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .gen-form .field label { font-size: 12px; }
+  .gen-json summary, .gen-basis summary { cursor: pointer; font-weight: 600; font-size: 13.5px; padding: 6px 0; }
+  .gen-json textarea { width: 100%; font-family: var(--mono); font-size: 12px; line-height: 1.45; }
+  .gen-sum { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 0 16px 12px; }
+  .gen-sum .muted { margin-left: auto; font-size: 12.5px; }
+  .gen-items { table-layout: auto; }
+  .gen-items td { vertical-align: top; }
+  .gen-items .code { font-family: var(--mono); font-size: 12.5px; font-weight: 600; word-break: break-all; }
+  .gen-items .gen-st { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .gen-items .gen-st .badge { font-size: 11px; }
+  .gen-items td.gen-desc { white-space: normal; min-width: 180px; }
+  .gen-items td.num { white-space: nowrap; }
+  .gen-items .meant { margin-top: 4px; white-space: normal; font-size: 12px; color: var(--ink-faint); }
+  .gen-items .meant-btn { display: inline-flex; padding: 2px 7px; font-family: var(--mono); font-size: 11.5px; }
+  .gen-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--line-soft); }
+  .gen-basis { padding: 0 16px 14px; }
+  .gen-basis .tbl td:nth-child(5) { color: var(--ink-faint); font-size: 12.5px; }
+  .gen-basis tr.gen-bad td { color: var(--bad-ink); }
+  @media (max-width: 900px) {
+    .gen-grid { grid-template-columns: minmax(0, 1fr); }
+    .gen-grid > * { min-width: 0; }
+    .gen-items td.gen-desc { min-width: 120px; }
+    .gen-form { position: static; max-height: none; }
+  }
+
 </style>
 <style>
 /* ---- Install and update prompts (shared; see shared/app-prompts.js) ---- */
@@ -1371,7 +1402,7 @@ var CalgasFiles = (function () {
    time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const PL_API_URL = 'https://script.google.com/macros/s/AKfycbx34vs_O8K17VNUdcvSLzxNszm72kPRAaQizw3mdMg90LiY-Q7_QQw5t90JuTqbzgIP/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Product-Library/';
@@ -2136,7 +2167,7 @@ function parseRoute() {
   const known = ['overview', 'products', 'batches', 'plan', 'more', 'apps', 'about', 'feedback'];
   if (c.orders) known.push('orders');
   if (c.drawings) known.push('drawings');
-  if (c.edit) known.push('import');
+  if (c.edit) known.push('import', 'generate');
   return { page: known.indexOf(page) > -1 ? page : 'overview', q: qs };
 }
 function navCounts() {
@@ -2155,11 +2186,12 @@ function renderNav() {
     (k.drawings ? link('#/drawings', 'drawing', 'Drawings', r.page === 'drawings', '', false, 'desk') : '') +
     (k.orders ? link('#/orders', 'cart', 'Orders', r.page === 'orders' || r.page === 'order', '', false, 'desk') : '') +
     '<div class="nav-sec">More</div>' +
+    (k.edit ? link('#/generate', 'gear', 'Make a BOM', r.page === 'generate', '', false, 'desk') : '') +
     (k.edit ? link('#/import', 'sheet', 'Import BOMs', r.page === 'import', '', false, 'desk') : '') +
     link('#/apps', 'more', 'Apps', r.page === 'apps', '', false, 'desk') +
     link('#/feedback', 'pen', 'Feedback', r.page === 'feedback', '', false, 'desk') +
     link('#/about', 'alert', 'About', r.page === 'about', '', false, 'desk') +
-    link('#/more', 'more', 'More', ['more', 'drawings', 'orders', 'order', 'import', 'apps', 'about', 'feedback'].indexOf(r.page) > -1, '', false, 'phone-only');
+    link('#/more', 'more', 'More', ['more', 'drawings', 'orders', 'order', 'import', 'generate', 'apps', 'about', 'feedback'].indexOf(r.page) > -1, '', false, 'phone-only');
 }
 function setTitle(crumb, title) {
   $('#crumb').textContent = crumb || ''; $('#pageTitle').textContent = title; $('#pageTitlePhone').textContent = title;
@@ -2173,7 +2205,7 @@ function render() {
   $('#backBtn').classList.toggle('hidden', ['product', 'bom', 'batch', 'order', 'rm'].indexOf(r.page) === -1);
   $('#newBomBtn').classList.toggle('hidden', !can().edit);
   const pages = { overview: renderOverview, products: renderProducts, product: renderProduct, bom: renderBom, batches: renderBatches, batch: renderBatch,
-                  plan: renderPlan, rm: renderRm, orders: renderOrders, order: renderOrder, drawings: renderDrawings, import: renderImport,
+                  plan: renderPlan, rm: renderRm, orders: renderOrders, order: renderOrder, drawings: renderDrawings, import: renderImport, generate: renderGenerate,
                   more: renderMore, apps: renderApps, about: renderAbout, feedback: renderFeedback };
   const hash = location.hash || '#/overview';
   const keep = hash === S._lastHash;
@@ -2408,6 +2440,8 @@ function renderBom(r) {
   const lines = bomLines(b), warn = bomWarnings(lines), open = b.Status === 'Draft' || b.Status === 'In review';
   const acts = [];
   acts.push(`<button class="btn btn-ghost" data-act="print-bom" data-id="${esc(b.BOM_ID)}">${ico('print')}Print</button>`);
+  acts.push(`<button class="btn btn-ghost" data-act="xl-bom" data-id="${esc(b.BOM_ID)}" title="In the BOM library’s Excel layout">${ico('download')}Excel</button>`);
+  if (k.edit && b.Spec_JSON) acts.push(`<a class="btn btn-ghost" href="#/generate?bom=${esc(encodeURIComponent(b.BOM_ID))}" title="Make it again from the spec it came from">${ico('gear')}Open its spec</a>`);
   if (k.edit && open) acts.push(`<button class="btn btn-ghost" data-act="edit-bom" data-id="${esc(b.BOM_ID)}">${ico('edit')}Edit</button>`);
   if (k.edit && b.Status === 'Draft') acts.push(`<button class="btn btn-ghost" data-act="del-bom" data-id="${esc(b.BOM_ID)}">${ico('trash')}Delete draft</button>`);
   if (k.release && b.Status === 'In review') acts.push(`<button class="btn btn-ghost" data-act="return-bom" data-id="${esc(b.BOM_ID)}">${ico('undo')}Send back</button>`);
@@ -2432,6 +2466,7 @@ function renderBom(r) {
         ${b.Change_Note ? `<small>What changed</small><div>${esc(b.Change_Note)}</div>` : ''}
         ${b.Notes ? `<small>Notes</small><div>${esc(b.Notes)}</div>` : ''}
         ${b.Source && k.drafts ? `<small>Source</small><div>${esc(b.Source)}</div>` : ''}
+        ${b.Recipe && k.drafts ? `<small>Recipe</small><div>${esc(b.Recipe)}</div>` : ''}
         <small>Items</small><div>${lines.length}</div></div></div>
         ${runs.length && b.Status !== 'Superseded' ? `<div class="card card-pad"><h3 style="margin:0 0 8px;font-size:15px">Batches on this revision</h3>${runs.map(x => `<a class="badge b-muted mono" style="margin:0 6px 6px 0;text-decoration:none" href="${q('batch', x.no)}">${esc(x.no)}</a>`).join('')}</div>` : ''}
         ${k.costs ? `<div class="card"><div class="card-head"><div><h3>Costs</h3><p>Standard costs from RM Master. Only Admins see this.</p></div></div><div class="tbl-wrap" style="margin-top:8px">${bomTable(b, { stock: false })}</div></div>` : ''}
@@ -2557,6 +2592,7 @@ function renderRm(r) {
   const need = batches.reduce((t, o) => t + o.x.toIssue, 0);
   const after = num(rm.balance) - need;
   return `<div class="card"><div class="phead"><div class="grow"><div class="code">${esc(rm.code)}</div><h3>${esc(rm.name)}</h3><div class="page-sub">${rm.category ? `<span class="badge b-muted">${esc(rm.category)}</span>` : ''}${devBadge(c)}${rm.active === false ? '<span class="badge b-bad">Retired</span>' : ''}<span class="badge ${/critical|out/i.test(rm.status) ? 'b-bad' : /low/i.test(rm.status) ? 'b-warn' : 'b-ok'}">${esc(rm.status || '')}</span></div></div></div>
+    ${can().edit ? `<div style="padding:0 16px 12px"><button class="btn btn-ghost btn-sm" data-act="rm-dev" data-code="${esc(rm.code)}" data-on="${rm.dev ? '0' : '1'}">${rm.dev ? ico('undo') + 'Make it a standard code' : ico('gear') + 'Mark as a development code'}</button><span class="hint" style="margin-left:8px">${rm.dev ? 'Kept for products in development (Stock Management shows it too).' : 'For a part made only for a product in development, not our standard range.'}</span></div>` : ''}
     <div class="stat-row"><div><small>In stock</small><b>${fmtQ(rm.balance)} ${esc(rm.unit)}</b></div><div><small>Minimum</small><b>${rm.reorder ? fmtQ(rm.reorder) : '—'}</b></div><div><small>Open batches need</small><b>${fmtQ(need)}</b></div><div><small>Left after</small><b class="${after < 0 ? 'neg' : ''}" style="${after < 0 ? 'color:var(--bad-ink)' : ''}">${fmtQ(after)}</b></div>${can().costs && rm.cost !== '' && rm.cost !== undefined ? `<div><small>Standard cost</small><b>${money(rm.cost)}</b></div>` : ''}</div></div>
     ${batches.length ? `<div class="section"><h3>Open batches that need it</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Batch</th><th>Product</th><th class="num">Needed</th><th class="num">Issued</th><th class="num">To issue</th></tr></thead><tbody>
       ${batches.map(o => `<tr data-act="go" data-h="${q('batch', o.b.no)}"><td class="mono">${esc(o.b.no)}</td><td class="code">${esc(o.b.fg)}</td><td class="num">${fmtQ(o.x.need)}</td><td class="num">${o.x.issued ? fmtQ(o.x.issued) : ''}</td><td class="num"><b>${fmtQ(o.x.toIssue)}</b></td></tr>`).join('')}</tbody></table></div></div></div>` : ''}
@@ -2651,7 +2687,7 @@ function renderMore() {
   setTitle('More', 'More');
   const k = can();
   const tile = (hash, icon, title, sub) => `<a class="card app-tile" href="${hash}"><div class="ai" style="background:var(--copper-soft);color:var(--copper)">${ico(icon)}</div><div><b>${esc(title)}</b><small>${esc(sub)}</small></div></a>`;
-  return `<div class="apps">${k.drawings ? tile('#/drawings', 'drawing', 'Drawings', 'The drawing register') : ''}${k.orders ? tile('#/orders', 'cart', 'Orders', 'BOMs and material for open orders') : ''}${k.edit ? tile('#/import', 'sheet', 'Import BOMs', 'From a BOM sheet') : ''}
+  return `<div class="apps">${k.drawings ? tile('#/drawings', 'drawing', 'Drawings', 'The drawing register') : ''}${k.orders ? tile('#/orders', 'cart', 'Orders', 'BOMs and material for open orders') : ''}${k.edit ? tile('#/generate', 'gear', 'Make a BOM', 'From a spec, with the BOM kit') + tile('#/import', 'sheet', 'Import BOMs', 'From a BOM sheet') : ''}
       ${tile('#/apps', 'more', 'Apps', 'Other CALGAS apps')}${tile('#/feedback', 'pen', 'Feedback', 'Ideas, or report a bug')}${tile('#/about', 'alert', 'About', 'Version and your access')}</div>
     <div class="card card-pad" style="margin-top:16px;display:flex;flex-direction:column;gap:14px">
       <div style="display:flex;align-items:center;gap:10px"><b style="flex:1">Zoom</b><div class="zoom-ctl" role="group"><button data-zoom="-1">−</button><button data-zoom="0" class="zl">${Math.round(currentZoom() * 100)}%</button><button data-zoom="1">+</button></div></div>
@@ -2854,22 +2890,23 @@ function openBomEditor(opts) {
   opts = opts || {};
   const k = can(), bom = opts.bom || null;
   let fg = bom ? U(bom.FG_Code) : U(opts.fg || '');
-  const src = bom ? opts.lines : opts.from ? bomLines(opts.from) : [];
+  const src = opts.items || (bom ? opts.lines : opts.from ? bomLines(opts.from) : []);
+  const gh = opts.head || {};
   const lines = (src || []).map(l => ({ code: l.code, desc: l.desc, unit: l.unit, qty: l.qty, remarks: l.remarks || '' }));
   if (!lines.length) lines.push({ code: '', desc: '', unit: '', qty: '', remarks: '' });
   const p = S.by.product[fg] || {}, rel = S.by.released[fg];
   const head = bom || {};
   const nextRev = () => { const l = S.by.bomsOf[fg] || []; return String(l.reduce((m, b) => Math.max(m, num(b.Rev)), 0) + 1).padStart(2, '0'); };
   const title = bom ? fg + ' · Rev ' + bom.Rev : fg ? fg + ' · Rev ' + nextRev() : 'New BOM';
-  const fromNote = !bom && opts.from ? 'Starting from ' + opts.from.FG_Code + ' Rev ' + opts.from.Rev + ' — change what differs.' : '';
+  const fromNote = opts.items ? 'From the BOM generator' + (bom ? ' — these items replace the draft’s' : '') + '. Check them, then save.' : !bom && opts.from ? 'Starting from ' + opts.from.FG_Code + ' Rev ' + opts.from.Rev + ' — change what differs.' : '';
   const m = openModal(modalHead(bom ? 'Edit BOM draft' : rel && !opts.pickFg ? 'New revision' : 'New BOM', title, fromNote) +
     `<div class="modal-body">${datalists()}
       <div class="form-grid">
         ${opts.pickFg && !bom ? `<div class="field full"><label for="edFg">FG code <span class="req">*</span></label><input id="edFg" list="fgList" value="${esc(fg)}" placeholder="Type to search the FG register" autocomplete="off"><div class="hint" id="edFgHint"></div></div>` : ''}
-        <div class="field full"><label for="edName">Product name</label><input id="edName" value="${esc(head.Product_Name || p.name || '')}" style="text-transform:uppercase"></div>
-        <div class="field"><label for="edCust">Customer</label><input id="edCust" value="${esc(head.Customer || p.customer || '')}"></div>
-        <div class="field"><label for="edType">Product type</label><input id="edType" list="typeList" value="${esc(head.Product_Type || (opts.from && opts.from.Product_Type) || '')}"></div>
-        <div class="field"><label for="edDate">BOM date</label><input id="edDate" value="${esc(bomDate(head.BOM_Date) || todayDots())}" placeholder="DD.MM.YYYY"></div>
+        <div class="field full"><label for="edName">Product name</label><input id="edName" value="${esc(head.Product_Name || p.name || gh.name || '')}" style="text-transform:uppercase"></div>
+        <div class="field"><label for="edCust">Customer</label><input id="edCust" value="${esc(head.Customer || p.customer || gh.customer || '')}"></div>
+        <div class="field"><label for="edType">Product type</label><input id="edType" list="typeList" value="${esc(head.Product_Type || (opts.from && opts.from.Product_Type) || gh.type || '')}"></div>
+        <div class="field"><label for="edDate">BOM date</label><input id="edDate" value="${esc(bomDate(head.BOM_Date) || gh.date || todayDots())}" placeholder="DD.MM.YYYY"></div>
         <div class="field"><label for="edChange">What changed</label><input id="edChange" maxlength="300" value="${esc(head.Change_Note || '')}" placeholder="${rel || bom ? 'e.g. Resin 0.529 → 0.55 kg' : 'First issue'}"></div>
         <div class="field full"><label for="edNotes">Notes <span class="muted" style="font-weight:400;text-transform:none">(for Design; not printed)</span></label><input id="edNotes" maxlength="500" value="${esc(head.Notes || '')}"></div>
       </div>
@@ -2946,7 +2983,8 @@ function openBomEditor(opts) {
       const done = btnBusy(b, a === 'submit' ? 'Sending…' : 'Saving…');
       try {
         const head = { name: $('#edName', m.el).value, customer: $('#edCust', m.el).value, type: $('#edType', m.el).value, date: $('#edDate', m.el).value.trim(), change: $('#edChange', m.el).value, notes: $('#edNotes', m.el).value };
-        const res = await api('saveBom', { bom: Object.assign(bom ? { id: bom.BOM_ID } : { fg, source: opts.from ? 'From ' + opts.from.FG_Code + ' Rev ' + opts.from.Rev : 'Product Library' }, head), lines: out });
+        const gen = opts.items && opts.spec !== undefined ? { spec: opts.spec || '', recipe: opts.recipe || '' } : {};
+        const res = await api('saveBom', { bom: Object.assign(bom ? { id: bom.BOM_ID } : { fg, source: opts.items ? 'BOM generator (' + (opts.recipe || 'recipe') + ')' : opts.from ? 'From ' + opts.from.FG_Code + ' Rev ' + opts.from.Rev : 'Product Library' }, head, gen), lines: out });
         putBom(res.bom, res.lines);
         let msg = 'Saved Rev ' + res.bom.Rev + ' as a draft.';
         if (a === 'submit') { const s = await api('submitBom', { id: res.bom.BOM_ID }); putBom(s.bom); msg = 'Rev ' + res.bom.Rev + ' sent for review.'; }
@@ -3324,6 +3362,374 @@ function printPlan() {
       ${rows.map((r, i) => `<tr><td class="c">${i + 1}</td><td class="code">${esc(r.code)}</td><td>${esc(r.desc)}</td><td class="c">${esc(r.unit)}</td><td class="r">${fmtQ(r.total)}</td><td class="r">${r.rm ? fmtQ(r.stock) : ''}</td><td class="r">${r.rm ? fmtQ(r.after) : ''}</td><td class="r">${r.reorder ? fmtQ(r.reorder) : ''}</td><td>${esc(r.label)}</td></tr>`).join('')}
     </tbody></table><div class="foot"><span>Stock as at ${esc(dt(S.lastSync))}. Elements are wound in-house and left out.</span><span>Product Library</span></div></div>`);
 }
+
+/* =========================================================================
+   BOM AS EXCEL — the library's own layout (the BOM kit's template: logo,
+   header block, item table with the cost formula, fixed cost, total and the
+   signature block). The template comes from the server to signed-in people
+   only; ExcelJS fills it here in the browser.
+   d: { sheet, header: { product_name, fg_code, customer, fg_id, product_type,
+        date }, items: [[code, desc, unit, qty, price]], title, company,
+        prepared, approved }
+   ========================================================================= */
+const XL_COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+// A sheet name Excel takes: 31 characters, none of : \ / ? * [ ].
+function xlSheetName(s) { return String(s || 'BOM').replace(/[:\\\/?*\[\]]/g, '-').trim().slice(0, 31) || 'BOM'; }
+function xlCostF(r) { return 'IF(OR(F' + r + '="",LEFT(C' + r + ',3)="ELE"),"",E' + r + '*F' + r + ')'; }
+async function fillBomWorkbook(ExcelJS, bytes, d) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  const con = wb.getWorksheet('Contents');
+  if (con) wb.removeWorksheet(con.id);
+  const ws = wb.worksheets[0];
+  ws.name = xlSheetName(d.sheet);
+  // The template's own styles: first item, item, fixed cost, total, and the signature block.
+  const style = (r) => XL_COLS.map(c => JSON.parse(JSON.stringify(ws.getCell(c + r).style || {})));
+  const ST = { first: style(9), item: style(11), fixed: style(30), total: style(31), gap: style(32), sig: style(33), line: style(34), title: style(35) };
+  const HT = { total: ws.getRow(31).height, gap: ws.getRow(32).height, sig: ws.getRow(33).height, line: ws.getRow(34).height, title: ws.getRow(35).height };
+  ['A31:F31', 'A33:C33', 'E33:G33', 'A35:C35', 'E35:G35'].forEach(m => { try { ws.unMergeCells(m); } catch (e) {} });
+  const last = Math.max(ws.rowCount, 35);
+  for (let r = 9; r <= last; r++) {
+    const row = ws.getRow(r);
+    XL_COLS.forEach(c => { const cell = row.getCell(c); cell.value = null; cell.style = {}; });
+    row.height = 15.75;
+  }
+  const put = (r, st, ht) => { const row = ws.getRow(r); XL_COLS.forEach((c, i) => { row.getCell(c).style = JSON.parse(JSON.stringify(st[i])); }); row.height = ht; return row; };
+  const h = d.header || {};
+  if (d.title) ws.getCell('D1').value = d.title;
+  if (d.company) ws.getCell('D2').value = d.company;
+  ws.getCell('B4').value = h.product_name || '';
+  ws.getCell('F4').value = h.fg_code || '';
+  ws.getCell('B5').value = h.customer || '';
+  ws.getCell('F5').value = h.fg_id || '';
+  ws.getCell('B6').value = h.product_type || '';
+  ws.getCell('F6').value = h.date || '';
+  if (String(h.product_name || '').length > 40) {
+    ws.getCell('B4').alignment = Object.assign({}, ws.getCell('B4').alignment, { wrapText: true, vertical: 'middle' });
+    ws.getRow(4).height = 30;
+  }
+  let r = 9;
+  (d.items || []).forEach((it, i) => {
+    const row = put(r, i === 0 ? ST.first : ST.item, 15.75);
+    row.getCell('A').value = i + 1;
+    row.getCell('B').value = it[0] || 'TBC';
+    row.getCell('C').value = it[1] || '';
+    row.getCell('D').value = it[2] || '';
+    row.getCell('E').value = Number(it[3]) || 0;
+    if (it[4] !== undefined && it[4] !== null && it[4] !== '') row.getCell('F').value = Number(it[4]);
+    row.getCell('G').value = { formula: xlCostF(r) };
+    r++;
+  });
+  const fixed = put(r, ST.fixed, 15.75);
+  fixed.getCell('A').value = (d.items || []).length + 1;
+  fixed.getCell('C').value = 'Fixed Cost';
+  fixed.getCell('G').value = { formula: xlCostF(r) };
+  const lastItem = r++;
+  const tot = r;
+  put(tot, ST.total, HT.total);
+  ws.mergeCells('A' + tot + ':F' + tot);
+  ws.getCell('A' + tot).value = 'Total Cost (₹)';
+  ws.getCell('G' + tot).value = { formula: 'SUM(G9:G' + lastItem + ')' };
+  const gap = tot + 1, sig = tot + 2, line = tot + 3, title = tot + 4;
+  put(gap, ST.gap, HT.gap); put(sig, ST.sig, HT.sig); put(line, ST.line, HT.line); put(title, ST.title, HT.title);
+  [['A', 'C'], ['E', 'G']].forEach(p => { ws.mergeCells(p[0] + sig + ':' + p[1] + sig); ws.mergeCells(p[0] + title + ':' + p[1] + title); });
+  ws.getCell('A' + sig).value = 'Prepared by';
+  ws.getCell('E' + sig).value = 'Reviewed/Approved by';
+  ws.getCell('A' + title).value = d.prepared || 'Sr. Design Engineer';
+  ws.getCell('E' + title).value = d.approved || 'Manager-Operations, QA & R&D';
+  // Rows left over below the signature block, if the template ran longer.
+  for (let rr = title + 1; rr <= last; rr++) { const row = ws.getRow(rr); XL_COLS.forEach(c => { row.getCell(c).style = {}; }); row.height = undefined; }
+  [['B', 39], ['C', 47], ['F', 12], ['G', 14]].forEach(w => { ws.getColumn(w[0]).width = w[1]; });
+  ws.views = [{ state: 'frozen', xSplit: 0, ySplit: 8, topLeftCell: 'A9', showGridLines: false }];
+  ws.pageSetup = Object.assign({}, ws.pageSetup, { printArea: 'A1:G' + title, fitToPage: true, fitToWidth: 1, fitToHeight: 0, orientation: 'portrait', paperSize: 9 });
+  wb.calcProperties = Object.assign({}, wb.calcProperties, { fullCalcOnLoad: true });
+  return wb.xlsx.writeBuffer();
+}
+
+/* =========================================================================
+   BOM AS EXCEL — the library layout, filled here (xlsx.js) from the
+   template the server keeps.
+   ========================================================================= */
+const EXCELJS_URL = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+let _excelJs = null;
+function loadExcelJs() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  if (_excelJs) return _excelJs;
+  _excelJs = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = EXCELJS_URL; s.async = true;
+    s.onload = () => (window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error('The Excel library didn’t load.')));
+    s.onerror = () => { _excelJs = null; reject(new Error('The Excel library couldn’t load — check the connection and try again.')); };
+    document.head.appendChild(s);
+  });
+  return _excelJs;
+}
+async function bomTemplate() {
+  if (S.xlTpl) return S.xlTpl;
+  const t = await api('getBomTemplate', {});
+  const bin = atob(t.b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  S.xlTpl = Object.assign({}, t, { bytes });
+  return S.xlTpl;
+}
+// d: { sheet, header, items: [[code, desc, unit, qty, price]] }, file: name.xlsx
+async function downloadBomXlsx(d, file, btn) {
+  const done = btnBusy(btn, 'Making…');
+  try {
+    const [XL, tpl] = await Promise.all([loadExcelJs(), bomTemplate()]);
+    const buf = await fillBomWorkbook(XL, tpl.bytes.slice().buffer, Object.assign({ title: tpl.title, company: tpl.company, prepared: tpl.prepared, approved: tpl.approved }, d));
+    const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = file.replace(/[\\\/:*?"<>|]+/g, '-');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Downloaded ' + a.download, 'ok');
+  } catch (x) { toast(x.message, 'err'); } finally { done(); }
+}
+// A BOM in the library: prices only for those who see costs.
+ACT['xl-bom'] = (el) => {
+  const b = S.by.bom[el.dataset.id]; if (!b) return;
+  const p = S.by.product[U(b.FG_Code)] || {}, costs = can().costs;
+  const items = bomLines(b).map(l => [l.code, l.desc, l.unit, l.qty, costs && cost(l.code) !== null ? cost(l.code) : '']);
+  downloadBomXlsx({ sheet: b.FG_Code + ' Rev ' + b.Rev,
+    header: { product_name: b.Product_Name, fg_code: b.FG_Code, customer: b.Customer, fg_id: p.fgId || '', product_type: b.Product_Type, date: bomDate(b.BOM_Date) },
+    items }, 'BOM_' + b.FG_Code + '_Rev' + b.Rev + '.xlsx', el);
+};
+
+/* =========================================================================
+   DEVELOPMENT RM CODES — marked here, kept in Stock Management
+   ========================================================================= */
+ACT['rm-dev'] = async (el) => {
+  const c = U(el.dataset.code), on = el.dataset.on === '1';
+  const done = btnBusy(el, 'Saving…');
+  try {
+    await api('setRmDev', { code: c, dev: on });
+    const r = S.by.rm[c]; if (r) r.dev = on;
+    (S.D.rm.find(x => U(x.code) === c) || {}).dev = on;
+    buildIndex(); savedLocal(); render();
+    toast(c + (on ? ' is marked as a development code.' : ' is a standard code again.'), 'ok');
+  } catch (x) { toast(x.message, 'err'); done(); }
+};
+
+/* =========================================================================
+   MAKE A BOM — the BOM kit's generator. A spec (rating, element, can or
+   box, terminals) → the items, checked against RM Master, with the design
+   basis. Nothing is saved until the person makes a draft from it.
+   ========================================================================= */
+const GEN_ELEMENT = [
+  ['element.uF', 'Element capacitance', 'num', 'µF'], ['element.n', 'Elements', 'num'], ['element.t', 'Film thickness', 'num', 'µm'], ['element.W', 'Film width', 'num', 'mm'],
+  ['element.film', 'Film type', 'sel', '', ['STD', 'WC', 'SLOPE', 'SERIES']], ['element.margin', 'Margin', 'num', 'mm'],
+  ['element.core', 'Core', 'sel', '', ['PP', 'PBT']], ['element.second_width', 'Second film width', 'num', 'mm', null, 'series'], ['element.margin2', 'Second margin', 'num', 'mm', null, 'series']];
+const GEN_FIELDS = {
+  kvar_cyl_3ph: [['Rating', [['kvar', 'kVAr', 'num'], ['voltage.ac_rms', 'Voltage', 'num', 'V AC'], ['freq', 'Frequency', 'num', 'Hz', null, null, '50'], ['voltage.sections', 'Sections in series', 'num']]],
+    ['Element', GEN_ELEMENT],
+    ['Can and fill', [['can.D', 'Can Ø', 'num', 'mm'], ['can.H', 'Can height', 'num', 'mm'], ['fill.below_top_mm', 'Polygel to below the top', 'num', 'mm'], ['fill.resin_g', 'Polygel from the drawing', 'num', 'g']]],
+    ['Connections and packing', [['strip.w', 'Copper strip width', 'num', 'mm'], ['strip.t', 'Copper strip thickness', 'num', 'mm'], ['strip.lengths', 'Strip lengths', 'text', 'mm', null, null, 'e.g. 420/310*2/210*2'], ['per_master_box', 'Capacitors per master box', 'num']]]],
+  cyl_can: [['Rating', [['voltage.ac_rms', 'Voltage AC', 'num', 'V rms'], ['voltage.dc', 'Voltage DC', 'num', 'V'], ['voltage.i_rms', 'Current', 'num', 'A rms']]],
+    ['Element', GEN_ELEMENT],
+    ['Can and fill', [['can.D', 'Can Ø', 'num', 'mm'], ['can.H', 'Can height', 'num', 'mm'], ['can.ID', 'Can bore', 'num', 'mm'], ['can.cup_mm', 'Bottom cup', 'num', 'mm'], ['can.gap_mm', 'Gap between elements', 'num', 'mm'],
+      ['fill.material', 'Fill', 'sel', '', ['NOVAFILT', 'POLYGEL']], ['fill.rule', 'Fill to', 'sel', '', ['above_stack', 'below_top', 'library']], ['fill.over_mm', 'Above the top element', 'num', 'mm'], ['fill.below_top_mm', 'Below the can top', 'num', 'mm'], ['fill.deduct_L', 'Less (strip, cup)', 'num', 'L']]],
+    ['Connections and packing', [['cu10_m', 'Copper strip 10 × 0.5', 'num', 'm'], ['wire_m', 'Wire', 'num', 'm'], ['per_inner_box', 'Per inner box', 'num'], ['per_master_box', 'Per master box', 'num']]]],
+  ms_box_cans: [['Rating', [['voltage.dc', 'Voltage DC', 'num', 'V'], ['voltage.sections', 'Sections in series', 'num'], ['connection', 'Cans connected in', 'sel', '', ['series', 'parallel']]]],
+    ['Element (one per can)', GEN_ELEMENT],
+    ['Inner cans and box', [['can.D', 'Can Ø', 'num', 'mm'], ['can.H', 'Can height', 'num', 'mm'], ['can.ID', 'Can bore', 'num', 'mm'], ['box.L', 'Box length', 'num', 'mm'], ['box.W', 'Box width', 'num', 'mm'], ['box.H', 'Box height', 'num', 'mm'], ['per_master_box', 'Per master box', 'num']]]],
+  ss_box_resin: [['Rating', [['voltage.dc', 'Voltage DC', 'num', 'V'], ['voltage.ac_rms', 'Voltage AC', 'num', 'V rms'], ['voltage.i_rms', 'Current', 'num', 'A rms'], ['voltage.i_share', 'Elements sharing it', 'num']]],
+    ['Element', GEN_ELEMENT],
+    ['SS box', [['box.L', 'Length', 'num', 'mm'], ['box.W', 'Width', 'num', 'mm'], ['box.H', 'Height', 'num', 'mm'], ['box.wall', 'Wall', 'num', 'mm'], ['mass_max', 'Mass limit', 'num', 'kg']]],
+    ['Terminals and bus', [['terminals.n', 'Terminals', 'num'], ['terminals.stud_above', 'Stud above the lid', 'num', 'mm'], ['terminals.bushing_h', 'Bushing height', 'num', 'mm'], ['plates', 'Terminal plates', 'num'], ['bus_mm', 'Copper strip 40 × 0.5', 'num', 'mm'], ['per_wooden_box', 'Per wooden box', 'num']]]]
+};
+const GEN_HEAD = [['header.product_name', 'Product name', 'text', '', null, null, '', true], ['header.fg_code', 'FG code', 'fg'], ['header.customer', 'Customer', 'text'],
+  ['header.product_type', 'Product type', 'type'], ['header.date', 'Date', 'text', '', null, null, 'DD.MM.YYYY'], ['drawing', 'Drawing', 'text']];
+function getPath(o, p) { return p.split('.').reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o); }
+function setPath(o, p, v) {
+  const ks = p.split('.'), last = ks.pop();
+  const t = ks.reduce((x, k) => (x[k] && typeof x[k] === 'object' ? x[k] : (x[k] = {})), o);
+  if (v === '' || v === null || v === undefined) delete t[last]; else t[last] = v;
+}
+function deepMerge(a, b) {
+  const out = JSON.parse(JSON.stringify(a || {}));
+  Object.keys(b || {}).forEach(k => { const v = b[k]; out[k] = v && typeof v === 'object' && !Array.isArray(v) && out[k] && typeof out[k] === 'object' && !Array.isArray(out[k]) ? deepMerge(out[k], v) : v; });
+  return out;
+}
+function b64urlDecode(s) {
+  s = String(s || '').replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '=';
+  const bin = atob(s), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+function genState() { return S.gen = S.gen || { opts: null, spec: null, from: '', result: null, note: '', busy: false }; }
+// A design from CapHub fills in what it knows; the rest comes from the
+// nearest worked example of the same family, for the designer to check.
+function genFromCapHub(raw) {
+  const g = genState(), o = g.opts;
+  let x; try { x = JSON.parse(b64urlDecode(raw)); } catch (e) { g.note = 'The design from CapHub couldn’t be read.'; return; }
+  const fam = x.family || 'kvar_cyl_3ph';
+  const ex = o.examples.filter(e => e.family === fam);
+  if (!ex.length) { g.note = 'CapHub sent a ' + fam + ' design; there is no recipe for it here yet.'; return; }
+  const dist = (e) => Math.abs(num(e.spec.kvar) - num(x.kvar)) + Math.abs(num(getPath(e.spec, 'voltage.ac_rms')) - num(getPath(x, 'voltage.ac_rms'))) / 10 + Math.abs(num(getPath(e.spec, 'can.D')) - num(getPath(x, 'can.D')));
+  const base = ex.slice().sort((a, b) => dist(a) - dist(b))[0];
+  const spec = deepMerge(base.spec, x);
+  delete spec.comment; delete spec.workbook;
+  spec.header = Object.assign({}, spec.header, { fg_code: (x.header || {}).fg_code || '', fg_id: '', date: todayDots() }, x.header || {});
+  g.spec = spec; g.from = 'caphub'; g.result = null;
+  g.note = 'From CapHub: the rating, element and can are the design’s; the strip, top, packing and hardware come from ' + base.name + ' — check them before making the BOM.';
+}
+// #/generate?spec=… (a design from CapHub) or ?bom=… (the spec a BOM was made from).
+function genApplyQuery() {
+  const g = genState(), raw = location.hash.replace(/^#\/?generate\??/, ''), qs = new URLSearchParams(raw);
+  if (qs.get('spec')) genFromCapHub(qs.get('spec'));
+  else if (qs.get('bom') && S.by.bom[qs.get('bom')] && S.by.bom[qs.get('bom')].Spec_JSON) {
+    const b = S.by.bom[qs.get('bom')];
+    try { g.spec = JSON.parse(b.Spec_JSON); g.from = 'bom:' + b.BOM_ID; g.note = 'The spec ' + b.FG_Code + ' Rev ' + b.Rev + ' was made from. Change what differs and make the BOM again.'; g.result = null; } catch (e) {}
+  }
+  if (raw) history.replaceState(history.state, '', '#/generate');
+}
+function renderGenerate(r) {
+  setTitle('Products', 'Make a BOM');
+  const g = genState();
+  if (!g.opts) {
+    if (!g.loading) {
+      g.loading = api('genOptions', {}).then(o => {
+        g.opts = o; g.loading = null;
+        genApplyQuery();
+        if (!g.spec) { g.spec = JSON.parse(JSON.stringify(o.examples[0].spec)); g.from = 'ex:' + o.examples[0].key; }
+        render();
+      }).catch(x => { g.loading = null; g.err = x.message; render(); });
+    }
+    return g.err ? `<div class="card empty"><b>The generator didn’t load</b><p>${esc(g.err)}</p><button class="btn btn-ghost" data-act="gen-retry">${ico('refresh')}Try again</button></div>`
+      : `<div class="card empty"><span class="spin"></span><p>Loading the recipes…</p></div>`;
+  }
+  if (location.hash.indexOf('?') > -1) genApplyQuery();
+  const o = g.opts, sp = g.spec || {}, fam = sp.family, famInfo = o.families.find(f => f.key === fam) || {};
+  const exOpts = o.families.map(f => `<optgroup label="${esc(f.name)}">${o.examples.filter(e => e.family === f.key).map(e => `<option value="ex:${esc(e.key)}" ${g.from === 'ex:' + e.key ? 'selected' : ''}>${esc(e.name || e.key)}</option>`).join('')}</optgroup>`).join('');
+  const libOpts = `<optgroup label="440 V HD library (released BOMs)">${o.library.map(l => `<option value="lib:${esc(l.sheet.split(' ')[0].replace(/KVAR$/i, ''))}" ${g.from === 'lib:' + l.sheet.split(' ')[0].replace(/KVAR$/i, '') ? 'selected' : ''}>${esc(l.sheet)}</option>`).join('')}</optgroup>`;
+  const isLib = /^lib:/.test(g.from);
+  const field = (f) => {
+    const [path, label, type, unit, choices, only, ph, full] = f;
+    if (only === 'series' && getPath(sp, 'element.film') !== 'SERIES') return '';
+    const v = getPath(sp, path), id = 'gf_' + path.replace(/\./g, '_');
+    let input;
+    if (type === 'sel') input = `<select id="${id}" data-gp="${esc(path)}" data-gt="text"><option value=""></option>${choices.map(c => `<option ${String(v) === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+    else input = `<input id="${id}" data-gp="${esc(path)}" data-gt="${type === 'num' ? 'num' : 'text'}" ${type === 'num' ? 'type="number" step="any" inputmode="decimal"' : ''} ${type === 'fg' ? 'list="fgList" style="text-transform:uppercase"' : type === 'type' ? 'list="typeList"' : ''} value="${esc(v === undefined ? '' : v)}" placeholder="${esc(ph || '')}" autocomplete="off">`;
+    return `<div class="field ${full ? 'full' : ''}"><label for="${id}">${esc(label)}${unit ? ` <span class="muted" style="font-weight:400;text-transform:none">${esc(unit)}</span>` : ''}</label>${input}</div>`;
+  };
+  const groups = isLib ? '' : [['Product', GEN_HEAD]].concat(GEN_FIELDS[fam] || []).map(gr => `<div class="fsec">${esc(gr[0])}</div><div class="form-grid g3">${gr[1].map(field).join('')}</div>`).join('');
+  const res = g.result;
+  return `${datalists()}
+    <div class="page-head"><div><p class="page-sub" style="margin:0">From a spec to the BOM items, with the kit’s recipes. Nothing is saved until you make a draft.</p></div></div>
+    ${g.note ? `<div class="notice info" style="margin-bottom:12px">${ico('alert')}<div>${esc(g.note)}</div></div>` : ''}
+    <div class="grid gen-grid">
+      <div class="card card-pad gen-form">
+        <div class="field"><label for="genFrom">Start from</label><select id="genFrom">${g.from === 'caphub' ? '<option value="caphub" selected>The design from CapHub</option>' : ''}${/^bom:/.test(g.from) ? '<option value="' + esc(g.from) + '" selected>The BOM’s own spec</option>' : ''}${exOpts}${libOpts}</select>
+          <div class="hint">${isLib ? 'A released 440 V HD BOM, as the library has it.' : esc((famInfo.name || '') + (famInfo.use ? ' — ' + famInfo.use : '')) + (famInfo.version ? ' · recipe ' + esc(famInfo.recipe) + ' ' + esc(famInfo.version) : '')}</div></div>
+        ${groups}
+        ${isLib ? '' : `<details class="gen-json"><summary>Every value (the spec)</summary><textarea id="genJson" rows="14" spellcheck="false">${esc(JSON.stringify(sp, null, 1))}</textarea><div class="hint">Hardware, extra codes and the rest of the recipe’s values. Changes here fill the fields above.</div><div class="form-error" id="genJsonErr"></div></details>`}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn btn-primary" data-act="gen-run">${ico('gear')}Make the BOM</button></div>
+        <div class="form-error" id="genErr">${esc(g.runErr || '')}</div>
+      </div>
+      <div class="gen-out">${res ? genResultHtml(res) : `<div class="card empty"><b>No BOM made yet</b><p>Pick a starting point, change what differs, then <b>Make the BOM</b>. The items are checked against RM Master; the basis shows how each figure was worked out.</p></div>`}</div>
+    </div>`;
+}
+function genResultHtml(res) {
+  const st = { OK: ['b-ok', 'In RM Master'], NEW: ['b-warn', 'New code'], TBC: ['b-muted', 'No code yet'], DEV: ['b-indigo', 'Development'], RETIRED: ['b-bad', 'Retired'] };
+  const sum = { OK: (n) => n + ' in RM Master', NEW: (n) => plural(n, 'new code'), TBC: (n) => n + ' with no code yet', DEV: (n) => plural(n, 'development code'), RETIRED: (n) => n + ' retired' };
+  const c = res.counts || {};
+  const fgLine = res.fg ? `For <a class="mono" href="${q('product', res.fg.code)}">${esc(res.fg.code)}</a> · ${esc(res.fg.name)}${res.fg.fgId ? ' · ' + esc(res.fg.fgId) : ''}${S.by.released[U(res.fg.code)] ? ' — a draft makes Rev ' + String(num(S.by.released[U(res.fg.code)].Rev) + 1).padStart(2, '0') : ''}`
+    : `<span class="hint warn">${esc((res.header || {}).fg_code || 'The FG code')} isn’t in the FG register.</span>${(res.fgSuggest || []).length ? ' Did you mean ' + res.fgSuggest.map(s => `<button class="meant-btn" data-act="gen-fg" data-code="${esc(s.code)}" title="${esc(s.name + ' · ' + s.why)}">${esc(s.code)}</button>`).join(' ') + '?' : ' Pick the product when you make the draft, or make the FG code in Stock Management → Part codes.'}`;
+  return `<div class="card"><div class="card-head"><div><h3>${esc(res.sheet || 'BOM')}</h3><p>${fgLine}</p></div></div>
+      <div class="gen-sum">${Object.keys(st).filter(k => c[k]).map(k => `<span class="badge ${st[k][0]}">${esc(sum[k](c[k]))}</span>`).join(' ')}<span class="muted">${plural(res.items.length, 'item')} · ${esc(res.recipe)}</span></div>
+      ${(res.warnings || []).length ? `<div class="notice warn" style="margin:0 16px 12px">${ico('alert')}<div>${res.warnings.map(esc).join('<br>')}</div></div>` : ''}
+      <div class="tbl-wrap"><table class="tbl gen-items"><thead><tr><th>#</th><th>Item code</th><th>Description</th><th>Unit</th><th class="num">Qty / cap</th></tr></thead><tbody>
+        ${res.items.map((it, i) => `<tr class="static"><td class="muted">${it.n}</td><td><span class="code">${esc(it.code)}</span><div class="gen-st"><span class="badge ${st[it.status][0]}">${esc(st[it.status][1])}</span>${it.status === 'OK' || it.status === 'DEV' ? ` <span class="cell-note">${fmtQ(it.balance)} in stock</span>` : ''}</div>${(it.suggest || []).length ? `<div class="meant">Did you mean ${it.suggest.map(s => `<button class="meant-btn" data-act="gen-use" data-i="${i}" data-code="${esc(s.code)}" title="${esc(s.name + ' · ' + s.why)}">${esc(s.code)}</button>`).join(' ')}?</div>` : ''}</td>
+          <td class="gen-desc">${esc(it.desc)}</td><td>${esc(it.unit)}</td><td class="num">${fmtQ(it.qty)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="gen-acts"><button class="btn btn-primary" data-act="gen-draft">${ico('bom')}Make a draft BOM</button><button class="btn btn-ghost" data-act="gen-xl">${ico('download')}Excel</button>${res.spec ? `<button class="btn btn-ghost" data-act="gen-copy">${ico('copy')}Copy the spec</button>` : ''}</div>
+      ${(res.basis || []).length ? `<details class="gen-basis"><summary>Design basis — how each figure was worked out</summary><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quantity</th><th>Value</th><th>Unit</th><th>From</th><th>Rule</th></tr></thead><tbody>
+        ${res.basis.map(b => `<tr class="static ${/HIGH|OVER|TIGHT|CHECK/.test(String(b[4])) ? 'gen-bad' : ''}"><td>${esc(b[0])}</td><td class="num">${esc(b[1])}</td><td>${esc(b[2])}</td><td>${esc(b[3])}</td><td>${esc(b[4])}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+    </div>`;
+}
+ACT['gen-retry'] = () => { genState().err = ''; render(); };
+ACT['gen-run'] = async (el) => {
+  const g = genState();
+  g.runErr = '';
+  const done = btnBusy(el, 'Making…');
+  try {
+    const lib = /^lib:/.test(g.from) ? g.from.slice(4) : '';
+    const res = await api('generateBom', lib ? { library: lib } : { spec: g.spec });
+    g.result = res;
+  } catch (x) { g.runErr = x.message; g.result = null; }
+  done(); render();
+  const out = $('.gen-out'); if (out && window.innerWidth < 900) out.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+ACT['gen-use'] = (el) => {
+  const g = genState(), it = g.result && g.result.items[Number(el.dataset.i)], rm = S.by.rm[U(el.dataset.code)];
+  if (!it || !rm) return;
+  Object.assign(it, { code: rm.code, desc: rm.name, unit: rm.unit || it.unit, status: rm.dev ? 'DEV' : 'OK', balance: rm.balance, suggest: [] });
+  const c = g.result.counts = {}; g.result.items.forEach(x => { c[x.status] = (c[x.status] || 0) + 1; });
+  render();
+};
+ACT['gen-fg'] = (el) => {
+  const g = genState(), p = S.by.product[U(el.dataset.code)];
+  if (!p || !g.result) return;
+  g.result.fg = { code: p.code, name: p.name, fgId: p.fgId, exact: true };
+  if (g.spec) setPath(g.spec, 'header.fg_code', p.code);
+  render();
+};
+ACT['gen-draft'] = (el) => {
+  const g = genState(), res = g.result; if (!res) return;
+  const items = res.items.map(it => ({ code: it.code, desc: it.desc, unit: it.unit, qty: it.qty, remarks: '' }));
+  const h = res.header || {}, fg = res.fg ? U(res.fg.code) : '';
+  const head = { name: h.product_name, customer: h.customer, type: h.product_type, date: h.date };
+  const opts = { items, head, spec: res.spec || null, recipe: res.recipe || '' };
+  const open = fg && S.by.open[fg];
+  if (open) {
+    if (!confirm(fg + ' already has a draft (Rev ' + open.Rev + '). Put these items into it?')) return;
+    openBomEditor(Object.assign(opts, { bom: open, lines: bomLines(open) }));
+  } else openBomEditor(Object.assign(opts, fg ? { fg } : { pickFg: true, fg: h.fg_code || '' }));
+};
+ACT['gen-xl'] = (el) => {
+  const res = genState().result; if (!res) return;
+  const h = Object.assign({}, res.header || {}); if (res.fg) { h.fg_code = res.fg.code; h.fg_id = h.fg_id && h.fg_id !== 'TBC' ? h.fg_id : res.fg.fgId; }
+  if (!h.date) h.date = todayDots();
+  downloadBomXlsx({ sheet: res.sheet || h.fg_code || 'BOM', header: h, items: res.items.map(it => [it.code, it.desc, it.unit, it.qty, '']) },
+    'BOM_' + String(res.sheet || h.fg_code || 'generated').replace(/\s+/g, '_') + '.xlsx', el);
+};
+ACT['gen-copy'] = async () => {
+  try { await navigator.clipboard.writeText(JSON.stringify(genState().spec, null, 1)); toast('Spec copied.', 'ok'); } catch (e) { toast('Copy didn’t work here — open “Every value” and copy it from there.', 'err'); }
+};
+afterRender.generate = () => {
+  const g = genState(); if (!g.opts) return;
+  const from = $('#genFrom');
+  if (from) from.addEventListener('change', () => {
+    const v = from.value;
+    g.result = null; g.runErr = ''; g.note = '';
+    if (/^ex:/.test(v)) { const e = g.opts.examples.find(x => 'ex:' + x.key === v); g.spec = JSON.parse(JSON.stringify(e.spec)); }
+    g.from = v;
+    render();
+  });
+  const json = $('#genJson'), syncJson = () => { if (json && document.activeElement !== json) json.value = JSON.stringify(g.spec, null, 1); };
+  document.querySelectorAll('[data-gp]').forEach(inp => {
+    const set = () => {
+      const t = inp.dataset.gt, raw = inp.value.trim();
+      const v = t === 'num' ? (raw === '' ? '' : Number(raw)) : inp.list && inp.getAttribute('list') === 'fgList' ? raw.toUpperCase() : raw;
+      if (t === 'num' && raw !== '' && isNaN(v)) return;
+      setPath(g.spec, inp.dataset.gp, v);
+      g.result = null;
+      syncJson();
+      if (inp.dataset.gp === 'element.film') render();
+    };
+    inp.addEventListener(inp.tagName === 'SELECT' ? 'change' : 'input', set);
+  });
+  if (json) json.addEventListener('input', debounce(() => {
+    const e = $('#genJsonErr');
+    try {
+      const v = JSON.parse(json.value);
+      if (!v || typeof v !== 'object' || !v.family) throw new Error('The spec needs its "family".');
+      g.spec = v; g.result = null; e.textContent = '';
+      document.querySelectorAll('[data-gp]').forEach(inp => { const x = getPath(v, inp.dataset.gp); inp.value = x === undefined ? '' : x; });
+    } catch (x) { e.textContent = x.message; }
+  }, 400));
+};
 
 /* =========================================================================
    GO
