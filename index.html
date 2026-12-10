@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="1.2.0">
+<meta name="app-version" content="1.3.0">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -850,6 +850,14 @@ a.ca-card:focus-visible { outline: 2px solid var(--ca); outline-offset: 2px; }
 .cf-x:hover { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
 .cf-err { flex-basis: 100%; font-size: 12.5px; color: #c2410c; }
 .cf-err:empty { display: none; }
+
+/* Excel download buttons (shared/calgas-xlsx.js) */
+.head-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.xl-btn { white-space: nowrap; }
+.xl-btn.cx-busy { opacity: .6; cursor: progress; }
+.xl-btn.cx-busy svg { animation: cx-pulse 1s ease-in-out infinite; }
+@keyframes cx-pulse { 50% { transform: translateY(2px); } }
+@media (prefers-reduced-motion: reduce) { .xl-btn.cx-busy svg { animation: none; } }
 </style>
 </head>
 <body>
@@ -1390,6 +1398,164 @@ var CalgasFiles = (function () {
   return { mount: mount };
 })();
 
+/* =========================================================================
+   CALGAS EXCEL DOWNLOADS — shared by the apps (10 Dec 2026)
+
+   One look for every download: the company and the app on top, the title,
+   a line saying what is in it (filters, how many rows, when, by whom), then
+   the table — coloured header row with filters, frozen under it, real
+   numbers and dates, totals where they add up, set to print on A4.
+   Built in the browser with ExcelJS (cdn.jsdelivr.net; the apps' service
+   workers keep a copy), so it needs no server and works for any list the
+   app shows.
+
+   cxDownload({
+     file: 'Orders', app: 'Orders & Dispatch', accent: 'B5652E', by: 'Name',
+     sheets: [{ name: 'Orders', title: 'Open orders', sub: 'Filter: Open',
+                cols: [{ label: 'Order', key: 'no', type: 'code' },
+                       { label: 'Qty', get: r => r.qty, type: 'int', total: true }, …],
+                rows: [...] }]
+   }, buttonElement)
+   Types: text (default), code, int, num, money, pct (0–1), date, datetime.
+   ========================================================================= */
+const CX_EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+const CX_COMPANY = 'CALGAS Mobility Pvt Ltd';
+let _cxLib = null;
+function cxLoad() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  if (_cxLib) return _cxLib;
+  _cxLib = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = CX_EXCELJS; s.async = true;
+    s.onload = () => (window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error('The Excel library didn’t load.')));
+    s.onerror = () => { _cxLib = null; reject(new Error('The Excel library couldn’t load — check the connection and try again.')); };
+    document.head.appendChild(s);
+  });
+  return _cxLib;
+}
+const CX_FMT = { int: '#,##0', num: '#,##0.###', money: '#,##0.00', pct: '0%', date: 'dd-mmm-yyyy', datetime: 'dd-mmm-yyyy hh:mm' };
+// A date as Excel shows it: the day (and time) as seen here, not in UTC.
+function cxDate(v, withTime) {
+  if (v === '' || v === null || v === undefined) return null;
+  const d = v instanceof Date ? v : typeof v === 'number' ? new Date(v) : /^\d+$/.test(String(v)) ? new Date(Number(v)) : new Date(v);
+  if (isNaN(d.getTime())) return String(v);
+  return withTime ? new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()))
+                  : new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+}
+function cxValue(col, row) {
+  let v = typeof col.get === 'function' ? col.get(row) : row[col.key];
+  if (v === undefined || v === null) return null;
+  const t = col.type || 'text';
+  if (t === 'date' || t === 'datetime') return cxDate(v, t === 'datetime');
+  if (t === 'int' || t === 'num' || t === 'money' || t === 'pct') {
+    if (v === '' || v === '—') return null;
+    const n = typeof v === 'number' ? v : Number(String(v).replace(/[₹,\s]/g, ''));
+    return isNaN(n) ? String(v) : n;
+  }
+  if (Array.isArray(v)) v = v.filter(x => x !== '' && x !== null && x !== undefined).join(', ');
+  v = String(v);
+  return v === '' ? null : v;
+}
+function cxSheetName(s, used) {
+  let n = String(s || 'Sheet').replace(/[:\\\/?*\[\]]/g, '-').trim().slice(0, 31) || 'Sheet', base = n, i = 2;
+  while (used[n.toLowerCase()]) { const suf = ' (' + i++ + ')'; n = base.slice(0, 31 - suf.length) + suf; }
+  used[n.toLowerCase()] = 1;
+  return n;
+}
+function cxStamp() {
+  const d = new Date(), p = (x) => String(x).padStart(2, '0');
+  return { file: d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()),
+           text: d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) };
+}
+async function cxBuild(XL, book) {
+  const wb = new XL.Workbook(), used = {}, stamp = cxStamp();
+  const accent = 'FF' + String(book.accent || '8A4A1E').replace('#', '').toUpperCase();
+  wb.creator = 'CALGAS ' + (book.app || 'Apps'); wb.created = new Date();
+  const thin = { style: 'thin', color: { argb: 'FFD9D6CF' } };
+  (book.sheets || []).forEach(sh => {
+    const cols = (sh.cols || []).filter(c => c && !c.hide), rows = sh.rows || [];
+    const ws = wb.addWorksheet(cxSheetName(sh.name || sh.title, used), { views: [{ state: 'frozen', ySplit: 5, showGridLines: false }] });
+    const n = cols.length, last = Math.max(n, 1);
+    ws.getCell(1, 1).value = CX_COMPANY + (book.app ? ' · ' + book.app : '');
+    ws.getCell(1, 1).font = { name: 'Calibri', size: 13, bold: true, color: { argb: accent } };
+    ws.getCell(2, 1).value = sh.title || sh.name || '';
+    ws.getCell(2, 1).font = { name: 'Calibri', size: 12, bold: true };
+    ws.getCell(3, 1).value = [sh.sub, rows.length + (rows.length === 1 ? ' row' : ' rows'), 'Downloaded ' + stamp.text + (book.by ? ' by ' + book.by : '')].filter(Boolean).join(' · ');
+    ws.getCell(3, 1).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF646B77' } };
+    const head = ws.getRow(5);
+    cols.forEach((c, i) => {
+      const cell = head.getCell(i + 1);
+      cell.value = c.label;
+      cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: accent } };
+      cell.alignment = { vertical: 'middle', horizontal: ['int', 'num', 'money', 'pct'].indexOf(c.type) > -1 ? 'right' : 'left', wrapText: true };
+      cell.border = { top: thin, left: thin, bottom: thin, right: thin };
+    });
+    head.height = 30;
+    const widths = cols.map(c => Math.max(8, String(c.label).length + 2));
+    rows.forEach((r, ri) => {
+      const row = ws.getRow(6 + ri);
+      cols.forEach((c, i) => {
+        const v = cxValue(c, r), cell = row.getCell(i + 1);
+        cell.value = v;
+        cell.font = { name: c.type === 'code' ? 'Consolas' : 'Calibri', size: c.type === 'code' ? 10 : 10.5 };
+        if (CX_FMT[c.type]) cell.numFmt = CX_FMT[c.type];
+        cell.border = { top: thin, left: thin, bottom: thin, right: thin };
+        cell.alignment = { vertical: 'top', wrapText: !!c.wrap };
+        if (ri < 300 && v !== null) {
+          const len = c.type === 'date' ? 11 : c.type === 'datetime' ? 17 : typeof v === 'number' ? String(Math.round(v * 100) / 100).length + 3 : Math.min(String(v).length, c.wrap ? 50 : 70);
+          if (len + 2 > widths[i]) widths[i] = len + 2;
+        }
+      });
+    });
+    const end = 5 + rows.length;
+    if (rows.length && cols.some(c => c.total)) {
+      const tr = ws.getRow(end + 1);
+      tr.getCell(1).value = 'Total';
+      cols.forEach((c, i) => {
+        const cell = tr.getCell(i + 1), L = ws.getColumn(i + 1).letter;
+        if (c.total) { cell.value = { formula: 'SUBTOTAL(9,' + L + '6:' + L + end + ')' }; cell.numFmt = CX_FMT[c.type] || CX_FMT.num; }
+        cell.font = { name: 'Calibri', size: 10.5, bold: true };
+        cell.border = { top: { style: 'medium', color: { argb: accent } }, bottom: thin };
+      });
+    }
+    if (!rows.length) { ws.getCell(6, 1).value = sh.empty || 'Nothing here.'; ws.getCell(6, 1).font = { italic: true, color: { argb: 'FF646B77' } }; }
+    cols.forEach((c, i) => { ws.getColumn(i + 1).width = Math.min(c.width || widths[i], c.wrap ? 55 : 70); });
+    if (rows.length) ws.autoFilter = { from: { row: 5, column: 1 }, to: { row: end, column: last } };
+    ws.pageSetup = { paperSize: 9, orientation: n > 6 ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+                     printTitlesRow: '5:5', margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.25, footer: 0.25 } };
+    ws.headerFooter = { oddFooter: '&L&8' + String(sh.title || sh.name || '').replace(/&/g, '&&') + '&R&8Page &P of &N' };
+  });
+  wb.calcProperties = { fullCalcOnLoad: true };
+  return wb.xlsx.writeBuffer();
+}
+function cxSave(buf, name) {
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function cxFileName(file) { return String(file || 'CALGAS').replace(/[\\\/:*?"<>|]+/g, '-').replace(/\s+/g, '_') + '_' + cxStamp().file + '.xlsx'; }
+// Builds and downloads; the button shows it is working meanwhile.
+async function cxDownload(book, btn) {
+  const say = (m, k) => { if (typeof toast === 'function') toast(m, k); };
+  let old = null;
+  if (btn) { old = btn.innerHTML; btn.disabled = true; btn.classList.add('cx-busy'); btn.setAttribute('aria-busy', 'true'); }
+  try {
+    const XL = await cxLoad();
+    const total = (book.sheets || []).reduce((t, s) => t + (s.rows || []).length, 0);
+    if (total > 50000) throw new Error('That’s ' + total + ' rows — too many for one download. Narrow it down with a filter first.');
+    const name = cxFileName(book.file);
+    cxSave(await cxBuild(XL, book), name);
+    say('Downloaded ' + name, 'ok');
+    return name;
+  } catch (e) { say(e.message, true); return null; }
+  finally { if (btn) { btn.disabled = false; btn.classList.remove('cx-busy'); btn.removeAttribute('aria-busy'); if (old !== null) btn.innerHTML = old; } }
+}
+// Text of an HTML snippet, for cells built from what a page shows.
+function cxText(html) { return String(html || '').replace(/<br\s*\/?>/gi, ', ').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim(); }
+
 'use strict';
 /* =========================================================================
    PRODUCT LIBRARY — web app
@@ -1402,7 +1568,7 @@ var CalgasFiles = (function () {
    time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const PL_API_URL = 'https://script.google.com/macros/s/AKfycbx34vs_O8K17VNUdcvSLzxNszm72kPRAaQizw3mdMg90LiY-Q7_QQw5t90JuTqbzgIP/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Product-Library/';
@@ -2258,18 +2424,19 @@ function renderOverview() {
   open.forEach(b => { if (!batchBom(b)) needBom[U(b.fg)] = (needBom[U(b.fg)] || '') + (needBom[U(b.fg)] ? ', ' : '') + b.no; });
   if (k.orders) S.D.olines.forEach(l => { if (!S.by.released[U(l.fg)] && !needBom[U(l.fg)]) needBom[U(l.fg)] = 'order ' + l.orderNo; });
   const nb = Object.keys(needBom);
-  return `<div class="grid g-kpi" style="grid-template-columns:repeat(${Math.min(tiles.length, 6)},minmax(0,1fr))">${tiles.join('')}</div>
+  return `<div class="page-head"><div><p>Where every open batch stands on material, and which products still need a BOM.</p></div>${xlBtn('overview', { small: false, title: 'Every section as a sheet' })}</div>
+    <div class="grid g-kpi" style="grid-template-columns:repeat(${Math.min(tiles.length, 6)},minmax(0,1fr))">${tiles.join('')}</div>
     <div class="grid g-3" style="margin-top:16px">
-      <div class="card"><div class="card-head"><div><h3>Open batches</h3><p>Is the material there? Checked against stock now, after what earlier batches still need.</p></div><a class="btn btn-ghost btn-sm" href="#/batches">All batches</a></div>
+      <div class="card"><div class="card-head"><div><h3>Open batches</h3><p>Is the material there? Checked against stock now, after what earlier batches still need.</p></div><div class="head-acts">${xlBtn('ov-batches', { title: 'Every open batch' })}<a class="btn btn-ghost btn-sm" href="#/batches">All batches</a></div></div>
         <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Batch</th><th>Product</th><th class="num">Qty</th><th>BOM</th><th>Material</th></tr></thead><tbody>
         ${batchRows.map(x => { const bom = batchBom(x.b); return `<tr data-act="go" data-h="${q('batch', x.b.no)}"><td class="mono">${esc(x.b.no)}</td><td><b>${esc(x.b.fg)}</b><span class="cell-note">${esc(x.b.name || productName(x.b.fg))}</span></td><td class="num">${fmtNum(x.b.qty)}</td><td>${bom ? `<span class="rev-tag">Rev ${esc(bom.Rev)}</span>` : '—'}</td><td>${ms(x.s)}</td></tr>`; }).join('') || empty('No batches are open.', 5)}
         </tbody></table></div></div>
       <div style="display:flex;flex-direction:column;gap:16px">
-        ${nb.length ? `<div class="card"><div class="card-head"><div><h3>Needs a BOM</h3><p>Being made${k.orders ? ' or ordered' : ''}, with no released BOM.</p></div></div><div class="rows" style="margin-top:8px">
+        ${nb.length ? `<div class="card"><div class="card-head"><div><h3>Needs a BOM</h3><p>Being made${k.orders ? ' or ordered' : ''}, with no released BOM.</p></div>${xlBtn('ov-needbom')}</div><div class="rows" style="margin-top:8px">
           ${nb.slice(0, 8).map(fg => `<a class="row" href="${q('product', fg)}" style="text-decoration:none;color:inherit"><div class="r-main"><b class="mono">${esc(fg)}</b><small>${esc(productName(fg) || '')} · ${esc(needBom[fg])}</small></div>${k.edit ? '<span class="badge b-copper">Make BOM</span>' : '<span class="badge b-bad">No BOM</span>'}</a>`).join('')}</div></div>` : ''}
-        ${k.drafts && (review.length || drafts.length) ? `<div class="card"><div class="card-head"><div><h3>${k.release ? 'Waiting for review' : 'Drafts'}</h3><p>Only released BOMs reach Stores and Production.</p></div></div><div class="rows" style="margin-top:8px">
+        ${k.drafts && (review.length || drafts.length) ? `<div class="card"><div class="card-head"><div><h3>${k.release ? 'Waiting for review' : 'Drafts'}</h3><p>Only released BOMs reach Stores and Production.</p></div>${xlBtn('ov-review')}</div><div class="rows" style="margin-top:8px">
           ${review.concat(drafts).slice(0, 8).map(b => `<a class="row" href="${q('bom', b.BOM_ID)}" style="text-decoration:none;color:inherit"><div class="r-main"><b class="mono">${esc(b.FG_Code)}</b><small>${esc(b.Product_Name)} · ${esc(nameOf(b.Updated_By || b.Created_By))} ${esc(ago(b.Submitted_At || b.Updated_At))}</small></div>${bomBadge(b)}</a>`).join('')}</div></div>` : ''}
-        ${buy.length ? `<div class="card"><div class="card-head"><div><h3>Short for the open batches</h3><p>Stock now, less what all open batches still need.</p></div><a class="btn btn-ghost btn-sm" href="#/plan">Material plan</a></div><div class="rows" style="margin-top:8px">
+        ${buy.length ? `<div class="card"><div class="card-head"><div><h3>Short for the open batches</h3><p>Stock now, less what all open batches still need.</p></div><div class="head-acts">${xlBtn('ov-short')}<a class="btn btn-ghost btn-sm" href="#/plan">Material plan</a></div></div><div class="rows" style="margin-top:8px">
           ${buy.slice(0, 8).map(r => `<a class="row" href="${q('rm', r.code)}" style="text-decoration:none;color:inherit"><div class="r-main"><b class="mono">${esc(r.code)}</b><small>${esc(r.desc)}</small></div><span class="ms short">${esc(fmtQ(r.short))} ${esc(r.unit)}</span></a>`).join('')}</div></div>` : ''}
         ${!nb.length && !buy.length && !(k.drafts && (review.length || drafts.length)) ? '<div class="card card-pad"><b>All clear</b><p class="muted" style="margin:6px 0 0">Every open batch has its BOM and the stock to cover it.</p></div>' : ''}
       </div></div>`;
@@ -2303,8 +2470,9 @@ function renderProducts(r) {
              drawings: (S.by.drawingsOf[c] || []).filter(d => d.Status === 'Released').length || '' }[key];
   });
   const shown = rows.slice(0, 400);
+  S.xl.products = rows;
   return `<div class="page-head"><div><p>${k.all ? 'Every FG code in the register, with its released BOM and drawings.' : 'The products of the batches open now. Only released BOMs are shown.'}</p></div></div>
-    <div class="toolbar">${listSearch('prodSearch', 'search', 'Find a product or FG code')}<div class="seg">${segs.map(s => `<button class="${f === s[0] ? 'on' : ''}" data-act="pfilter" data-v="${s[0]}">${esc(s[1])}</button>`).join('')}</div><span class="grow"></span><span class="muted">${plural(rows.length, 'product')}</span></div>
+    <div class="toolbar">${listSearch('prodSearch', 'search', 'Find a product or FG code')}<div class="seg">${segs.map(s => `<button class="${f === s[0] ? 'on' : ''}" data-act="pfilter" data-v="${s[0]}">${esc(s[1])}</button>`).join('')}</div><span class="grow"></span><span class="muted">${plural(rows.length, 'product')}</span>${xlBtn('products', { title: 'Every product shown (all of them, not just the first 400)' })}</div>
     <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr>${thSort('products', 'fgid', 'FG ID')}${thSort('products', 'code', 'FG code')}${thSort('products', 'name', 'Product')}${thSort('products', 'customer', 'Customer')}${thSort('products', 'stage', 'Stage')}${thSort('products', 'rev', 'BOM')}${k.drawings ? thSort('products', 'drawings', 'Drawings', 'num') : ''}${thSort('products', 'batches', 'Open batches', 'num')}</tr></thead><tbody>
     ${shown.map(p => { const c = U(p.code), rel = S.by.released[c], open = S.by.open[c], ob = (S.by.batchesOf[c] || []).filter(b => b.status === 'Open').length, dw = (S.by.drawingsOf[c] || []).filter(d => d.Status === 'Released').length;
       return `<tr data-act="go" data-h="${q('product', p.code)}"><td class="mono">${esc(p.fgId)}</td><td class="code">${esc(p.code)}</td><td class="wrap">${esc(p.name)}</td><td>${esc(p.customer)}</td><td>${stageBadge(p.stage)}</td>
@@ -2325,28 +2493,28 @@ function renderProduct(r) {
   const defQty = S.view.checkQty && S.view.checkFg === fg ? S.view.checkQty : (olines.reduce((t, l) => t + num(l.qty), 0) || 100);
   return `<div class="card"><div class="phead"><div class="grow"><div class="code">${esc(p.code)}${p.fgId ? ' · ' + esc(p.fgId) : ''}</div><h3>${esc(p.name)}</h3>
         <div class="page-sub">${stageBadge(p.stage)}${p.customer ? `<span class="badge b-muted">${esc(p.customer)}</span>` : ''}${p.family ? `<span class="badge b-muted">${esc(p.family)}</span>` : ''}${p.active === false ? '<span class="badge b-bad">Inactive</span>' : ''}${p.remarks ? `<span class="muted" style="font-size:12.5px">${esc(p.remarks)}</span>` : ''}</div></div>
-      <div class="acts">${rel ? `<button class="btn btn-ghost" data-act="print-bom" data-id="${esc(rel.BOM_ID)}">${ico('print')}Print BOM</button>` : ''}
+      <div class="acts">${rel ? `<button class="btn btn-ghost" data-act="print-bom" data-id="${esc(rel.BOM_ID)}">${ico('print')}Print BOM</button>` : ''}${xlBtn('product', { small: false, arg: fg, title: 'Every section as a sheet' })}
         ${k.edit ? `<button class="btn btn-ghost" data-act="stage" data-fg="${esc(fg)}">${ico('edit')}Stage</button>` : ''}
         ${k.edit && !open ? `<button class="btn btn-primary" data-act="new-bom" data-fg="${esc(fg)}">${ico('plus')}${rel ? 'New revision' : 'Make the BOM'}</button>` : ''}</div></div>
       <div class="stat-row"><div><small>Released BOM</small><b>${rel ? 'Rev ' + esc(rel.Rev) : '—'}</b></div><div><small>Items</small><b>${rel ? bomLines(rel).length : '—'}</b></div>
         <div><small>Open batches</small><b>${batches.filter(b => b.status === 'Open').length}</b></div>${k.orders ? `<div><small>On open orders</small><b>${fmtNum(olines.reduce((t, l) => t + num(l.qty), 0))}</b></div>` : ''}${k.drawings ? `<div><small>Drawings</small><b>${drawings.filter(d => d.Status === 'Released').length}</b></div>` : ''}</div></div>
     ${open && k.drafts ? `<div class="notice ${open.Status === 'In review' ? 'warn' : 'info'} section">${ico('edit')}<div style="flex:1">Rev ${esc(open.Rev)} is ${open.Status === 'In review' ? 'waiting for review' : 'a draft'} — ${esc(nameOf(open.Updated_By || open.Created_By))}, ${esc(ago(open.Updated_At || open.Created_At))}.${open.Return_Note ? ' Sent back: ' + esc(open.Return_Note) : ''}</div><a class="btn btn-sm btn-ghost" href="${q('bom', open.BOM_ID)}">Open</a></div>` : ''}
-    ${rel ? `<div class="section"><h3><span class="grow">Bill of Material · Rev ${esc(rel.Rev)}</span><a class="btn btn-ghost btn-sm" href="${q('bom', rel.BOM_ID)}">${ico('bom')}Open as a sheet</a></h3>
+    ${rel ? `<div class="section"><h3><span class="grow">Bill of Material · Rev ${esc(rel.Rev)}</span><a class="btn btn-ghost btn-sm" href="${q('bom', rel.BOM_ID)}">${ico('bom')}Open as a sheet</a><button class="btn btn-ghost btn-sm xl-btn" data-act="xl-bom" data-id="${esc(rel.BOM_ID)}" title="In the BOM library’s Excel layout">${ico('download')}Excel</button>${xlBtn('prod-bom', { arg: fg, label: 'Excel with stock', title: 'The items with stock now, as a table' })}</h3>
         <div class="card"><div class="tbl-wrap">${bomTable(rel, { stock: true })}</div></div></div>
       <div class="section"><h3>Is there material for a quantity?</h3><div class="card card-pad">
         <div class="qty-check"><label for="chkQty" class="muted">Capacitors</label><input class="input" id="chkQty" type="number" min="1" step="1" inputmode="numeric" value="${esc(defQty)}"><button class="btn btn-ghost btn-sm" data-act="chk" data-fg="${esc(fg)}">Check</button>
           <span class="hint">Against stock now, after what the ${plural(S.by.openBatches.length, 'open batch', 'open batches')} still need.</span></div>
         <div id="chkOut" style="margin-top:12px"></div></div></div>`
     : `<div class="notice ${batches.some(b => b.status === 'Open') ? 'bad' : 'info'} section">${ico('alert')}<div>No released BOM for ${esc(fg)} yet.${k.edit ? ' Make it here, or import it from a BOM sheet.' : ' Stores can check material once Design releases it.'}</div></div>`}
-    ${boms.length && (k.drafts || boms.length > 1) ? `<div class="section"><h3>Revisions</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Rev</th><th>Status</th><th>BOM date</th><th>Prepared</th><th>Released</th><th>What changed</th></tr></thead><tbody>
+    ${boms.length && (k.drafts || boms.length > 1) ? `<div class="section"><h3><span class="grow">Revisions</span>${xlBtn('prod-revs', { arg: fg })}</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Rev</th><th>Status</th><th>BOM date</th><th>Prepared</th><th>Released</th><th>What changed</th></tr></thead><tbody>
         ${boms.filter(b => k.drafts || b.Status === 'Released' || b.Status === 'Superseded').map(b => `<tr data-act="go" data-h="${q('bom', b.BOM_ID)}"><td><span class="rev-tag">Rev ${esc(b.Rev)}</span></td><td>${bomBadge(b).replace(/<span class="rev-tag">[^<]*<\/span> /, '')}</td><td>${esc(bomDate(b.BOM_Date))}</td>
           <td>${esc(nameOf(b.Created_By))}<span class="cell-note">${esc(day(b.Created_At))}</span></td><td>${b.Released_At ? esc(nameOf(b.Released_By)) + `<span class="cell-note">${esc(day(b.Released_At))}</span>` : ''}</td><td class="wrap">${esc(b.Change_Note || '')}</td></tr>`).join('')}
         </tbody></table></div></div></div>` : ''}
-    ${k.drawings ? `<div class="section"><h3><span class="grow">Drawings</span>${k.edit ? `<button class="btn btn-ghost btn-sm" data-act="link-drawing" data-fg="${esc(fg)}">${ico('copy')}Link a drawing</button><button class="btn btn-ghost btn-sm" data-act="new-drawing" data-fg="${esc(fg)}">${ico('upload')}Upload a drawing</button>` : ''}</h3>${drawingTable(drawings, 'pdrw')}</div>` : ''}
-    ${batches.length ? `<div class="section"><h3>Batches</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Batch</th><th>Opened</th><th class="num">Qty</th><th>Order</th><th>BOM</th><th>Material</th></tr></thead><tbody>
+    ${k.drawings ? `<div class="section"><h3><span class="grow">Drawings</span>${k.edit ? `<button class="btn btn-ghost btn-sm" data-act="link-drawing" data-fg="${esc(fg)}">${ico('copy')}Link a drawing</button><button class="btn btn-ghost btn-sm" data-act="new-drawing" data-fg="${esc(fg)}">${ico('upload')}Upload a drawing</button>` : ''}${drawings.length ? xlBtn('prod-drw', { arg: fg }) : ''}</h3>${drawingTable(drawings, 'pdrw')}</div>` : ''}
+    ${batches.length ? `<div class="section"><h3><span class="grow">Batches</span>${xlBtn('prod-batches', { arg: fg })}</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Batch</th><th>Opened</th><th class="num">Qty</th><th>Order</th><th>BOM</th><th>Material</th></tr></thead><tbody>
         ${batches.map(b => { const bom = batchBom(b); return `<tr data-act="go" data-h="${q('batch', b.no)}"><td class="mono">${esc(b.no)}</td><td>${esc(day(b.created))}</td><td class="num">${fmtNum(b.qty)}</td><td>${esc(b.orderNo || '')}</td><td>${bom ? `<span class="rev-tag">Rev ${esc(bom.Rev)}</span>` : '—'}</td><td>${ms(batchState(b))}</td></tr>`; }).join('')}
         </tbody></table></div></div></div>` : ''}
-    ${olines.length ? `<div class="section"><h3>On open orders</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Customer</th><th class="num">Qty</th><th class="num">In batches</th></tr></thead><tbody>
+    ${olines.length ? `<div class="section"><h3><span class="grow">On open orders</span>${xlBtn('prod-orders', { arg: fg })}</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Customer</th><th class="num">Qty</th><th class="num">In batches</th></tr></thead><tbody>
         ${olines.map(l => { const o = S.by.order[l.orderNo] || {}; const inB = (S.by.batchesOfLine[l.id] || []).reduce((t, b) => t + num(b.qty), 0); return `<tr data-act="go" data-h="${q('order', l.orderNo)}"><td class="mono">${esc(l.orderNo)}</td><td>${esc(o.customer || '')}</td><td class="num">${fmtNum(l.qty)}</td><td class="num">${fmtNum(inB)}</td></tr>`; }).join('')}
         </tbody></table></div></div></div>` : ''}`;
 }
@@ -2356,7 +2524,7 @@ function showCheck(fg) {
   const rel = S.by.released[fg], out = $('#chkOut'); if (!rel || !out) return;
   const rows = checkRows(needsFor(rel, S.view.checkQty, {}), S.by.heldAll);
   const s = summarize(rows), most = maxMakeable(rel);
-  out.innerHTML = `<div class="page-sub" style="margin:0 0 10px">${ms(s)}${most !== null ? `<span class="muted">Free stock makes about <b>${fmtNum(most.n)}</b> — ${most.code ? 'limited by ' + esc(most.code) : 'nothing limits it'}.</span>` : ''}</div>` + checkTable(rows, { toIssueLabel: 'Needed', noIssued: true });
+  out.innerHTML = `<div class="page-sub" style="margin:0 0 10px">${ms(s)}${most !== null ? `<span class="muted">Free stock makes about <b>${fmtNum(most.n)}</b> — ${most.code ? 'limited by ' + esc(most.code) : 'nothing limits it'}.</span>` : ''}<span class="grow"></span>${xlBtn('prod-check', { arg: fg })}</div>` + checkTable(rows, { toIssueLabel: 'Needed', noIssued: true });
 }
 // How many the free stock makes: the line that runs out first.
 function maxMakeable(bom) {
@@ -2492,8 +2660,9 @@ function renderBatches() {
   const rank = { short: 0, none: 1, nocode: 2, low: 3, ok: 4, done: 5 };
   const rows = sortRows('batches', list.slice().sort((a, b) => num(b.created) - num(a.created)), (b, key) => ({ no: b.no, opened: num(b.created), fg: b.fg, customer: b.customer, qty: b.qty, order: b.orderNo,
     rev: (batchBom(b) || {}).Rev || '', material: rank[st[b.no].st] }[key]));
+  S.xl.batches = rows;
   return `<div class="page-head"><div><p>The batches open in Batch Card Tracker${can().all ? ', and those finished in the last ' + S.D.recentDays + ' days' : ''}. Open one to see what to issue.</p></div></div>
-    <div class="toolbar">${listSearch('batchSearch', 'bsearch', 'Find a batch, product or order')}<div class="seg">${[['open', 'Open'], ['done', 'Finished lately'], ['all', 'All']].map(s => `<button class="${f === s[0] ? 'on' : ''}" data-act="bfilter" data-v="${s[0]}">${s[1]}</button>`).join('')}</div><span class="grow"></span><span class="muted">${plural(rows.length, 'batch', 'batches')}</span></div>
+    <div class="toolbar">${listSearch('batchSearch', 'bsearch', 'Find a batch, product or order')}<div class="seg">${[['open', 'Open'], ['done', 'Finished lately'], ['all', 'All']].map(s => `<button class="${f === s[0] ? 'on' : ''}" data-act="bfilter" data-v="${s[0]}">${s[1]}</button>`).join('')}</div><span class="grow"></span><span class="muted">${plural(rows.length, 'batch', 'batches')}</span>${xlBtn('batches')}</div>
     <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr>${thSort('batches', 'no', 'Batch')}${thSort('batches', 'opened', 'Opened')}${thSort('batches', 'fg', 'Product')}${thSort('batches', 'customer', 'Customer')}${thSort('batches', 'qty', 'Qty', 'num')}${thSort('batches', 'order', 'Order')}${thSort('batches', 'rev', 'BOM')}${thSort('batches', 'material', 'Material')}</tr></thead><tbody>
     ${rows.map(b => { const bom = batchBom(b); return `<tr data-act="go" data-h="${q('batch', b.no)}"><td class="mono">${esc(b.no)}${b.onHold ? ' <span class="badge b-warn">On hold</span>' : ''}</td><td>${esc(day(b.created))}</td><td><span class="code">${esc(b.fg)}</span><span class="cell-note">${esc(b.name || productName(b.fg))}</span></td><td>${esc(b.customer)}</td>
       <td class="num">${fmtNum(b.qty)}</td><td>${esc(b.orderNo)}</td><td>${bom ? `<span class="rev-tag">Rev ${esc(bom.Rev)}</span>` : '—'}</td><td>${ms(st[b.no])}</td></tr>`; }).join('') || empty(f === 'open' ? 'No batches are open.' : 'No batches here.', 8)}
@@ -2512,7 +2681,7 @@ function renderBatch(r) {
   const extra = Object.keys(issued).filter(c => !inBom[c]);
   return `<div class="card"><div class="phead"><div class="grow"><div class="code">${esc(b.no)}${b.orderNo ? ' · ' + esc(b.orderNo) : ''}</div><h3>${esc(b.name || productName(b.fg))}</h3>
         <div class="page-sub"><a class="mono" href="${q('product', b.fg)}">${esc(b.fg)}</a>${b.customer ? `<span class="badge b-muted">${esc(b.customer)}</span>` : ''}<span class="badge ${b.status === 'Open' ? 'b-info' : 'b-muted'}">${esc(b.status)}</span>${b.onHold ? '<span class="badge b-warn">On hold</span>' : ''}${bom ? bomBadge(bom) : ''}</div></div>
-      <div class="acts"><a class="btn btn-ghost" href="${BCT_URL}#/batch/${encodeURIComponent(b.no)}" target="_blank" rel="noopener">${ico('batches')}Batch card</a>${rows ? `<button class="btn btn-primary" data-act="print-batch" data-no="${esc(b.no)}">${ico('print')}Print material list</button>` : ''}</div></div>
+      <div class="acts"><a class="btn btn-ghost" href="${BCT_URL}#/batch/${encodeURIComponent(b.no)}" target="_blank" rel="noopener">${ico('batches')}Batch card</a>${rows ? `<button class="btn btn-primary" data-act="print-batch" data-no="${esc(b.no)}">${ico('print')}Print material list</button>` : ''}${xlBtn('batch', { small: false, arg: b.no, title: 'What to issue, as Excel' })}</div></div>
       <div class="stat-row"><div><small>Capacitors</small><b>${fmtNum(b.qty)}</b></div><div><small>Opened</small><b>${esc(day(b.created))}</b></div>${b.status === 'Open' ? `<div><small>Material</small><b>${ms(s)}</b></div>` : `<div><small>Finished</small><b>${esc(day(b.doneAt))}</b></div>`}${bom ? `<div><small>BOM</small><b><a href="${q('bom', bom.BOM_ID)}">Rev ${esc(bom.Rev)}</a></b></div>` : ''}</div></div>
     ${!bom ? `<div class="notice bad section">${ico('alert')}<div style="flex:1">No released BOM for ${esc(b.fg)} yet, so the material can’t be checked. ${k.edit ? 'Make it, or import it from the BOM sheet.' : 'Ask Design to release it in Product Library.'}</div>${k.edit && !S.by.open[U(b.fg)] ? `<button class="btn btn-primary btn-sm" data-act="new-bom" data-fg="${esc(b.fg)}">Make the BOM</button>` : ''}</div>` : ''}
     ${bom && rel && bom.BOM_ID !== rel.BOM_ID ? `<div class="notice info section">${ico('alert')}<div>This batch was opened on Rev ${esc(bom.Rev)} and stays on it. Rev ${esc(rel.Rev)} was released ${esc(day(rel.Released_At))} for batches opened after that.</div></div>` : ''}
@@ -2570,7 +2739,8 @@ function renderPlan() {
   const base = rows.slice().sort((a, b) => rank[a.st] - rank[b.st] || azCmp(a.code, b.code));
   rows = sortRows('plan', base, (r, key) => ({ code: r.code, need: r.need, ord: r.ord, total: r.total, stock: r.stock, after: r.after, min: r.reorder, status: rank[r.st], short: r.short || '' }[key]));
   const c = {}; rows.forEach(r => { c[r.st] = (c[r.st] || 0) + 1; });
-  return `<div class="page-head"><div><p>Everything the ${plural(S.by.openBatches.length, 'open batch', 'open batches')} still need${scope === 'orders' ? ', plus open order quantities not in a batch yet' : ''}, against stock now. Stores issue against this; Purchase buys what is short.</p></div><button class="btn btn-ghost" data-act="print-plan">${ico('print')}Print</button></div>
+  S.xl.plan = rows;
+  return `<div class="page-head"><div><p>Everything the ${plural(S.by.openBatches.length, 'open batch', 'open batches')} still need${scope === 'orders' ? ', plus open order quantities not in a batch yet' : ''}, against stock now. Stores issue against this; Purchase buys what is short.</p></div><div class="head-acts"><button class="btn btn-ghost" data-act="print-plan">${ico('print')}Print</button>${xlBtn('plan', { small: false })}</div></div>
     <div class="toolbar">${listSearch('planSearch', 'psearch', 'Find an RM code')}${k.orders ? `<div class="seg"><button class="${scope === 'batches' ? 'on' : ''}" data-act="pscope" data-v="batches">Open batches</button><button class="${scope === 'orders' ? 'on' : ''}" data-act="pscope" data-v="orders">Batches + open orders</button></div>` : ''}
       <div class="page-sub" style="margin:0">${(c.out || 0) + (c.short || 0) ? `<span class="ms short">${plural((c.out || 0) + (c.short || 0), 'item')} short</span>` : '<span class="ms ok">Nothing short</span>'}${c.low ? `<span class="ms low">${plural(c.low, 'item')} below minimum after</span>` : ''}${c.nocode ? `<span class="ms nocode">${plural(c.nocode, 'item')} without an RM code</span>` : ''}</div></div>
     <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr>${thSort('plan', 'code', 'Item')}<th>Unit</th>${thSort('plan', 'need', 'For batches', 'num')}${scope === 'orders' ? thSort('plan', 'ord', 'For orders', 'num') : ''}${thSort('plan', 'stock', 'In stock', 'num')}${thSort('plan', 'after', 'Left after', 'num')}${thSort('plan', 'min', 'Minimum', 'num')}${thSort('plan', 'status', 'Status')}<th>For</th></tr></thead><tbody>
@@ -2591,7 +2761,7 @@ function renderRm(r) {
   const batches = S.by.openBatches.map(b => ({ b, x: (S.by.needs[U(b.no)] || []).find(x => x.k === c) })).filter(o => o.x && !o.x.made);
   const need = batches.reduce((t, o) => t + o.x.toIssue, 0);
   const after = num(rm.balance) - need;
-  return `<div class="card"><div class="phead"><div class="grow"><div class="code">${esc(rm.code)}</div><h3>${esc(rm.name)}</h3><div class="page-sub">${rm.category ? `<span class="badge b-muted">${esc(rm.category)}</span>` : ''}${devBadge(c)}${rm.active === false ? '<span class="badge b-bad">Retired</span>' : ''}<span class="badge ${/critical|out/i.test(rm.status) ? 'b-bad' : /low/i.test(rm.status) ? 'b-warn' : 'b-ok'}">${esc(rm.status || '')}</span></div></div></div>
+  return `<div class="card"><div class="phead"><div class="grow"><div class="code">${esc(rm.code)}</div><h3>${esc(rm.name)}</h3><div class="page-sub">${rm.category ? `<span class="badge b-muted">${esc(rm.category)}</span>` : ''}${devBadge(c)}${rm.active === false ? '<span class="badge b-bad">Retired</span>' : ''}<span class="badge ${/critical|out/i.test(rm.status) ? 'b-bad' : /low/i.test(rm.status) ? 'b-warn' : 'b-ok'}">${esc(rm.status || '')}</span></div></div><div class="acts">${xlBtn('rm', { small: false, arg: rm.code, title: 'Where it is needed and used, as Excel' })}</div></div>
     ${can().edit ? `<div style="padding:0 16px 12px"><button class="btn btn-ghost btn-sm" data-act="rm-dev" data-code="${esc(rm.code)}" data-on="${rm.dev ? '0' : '1'}">${rm.dev ? ico('undo') + 'Make it a standard code' : ico('gear') + 'Mark as a development code'}</button><span class="hint" style="margin-left:8px">${rm.dev ? 'Kept for products in development (Stock Management shows it too).' : 'For a part made only for a product in development, not our standard range.'}</span></div>` : ''}
     <div class="stat-row"><div><small>In stock</small><b>${fmtQ(rm.balance)} ${esc(rm.unit)}</b></div><div><small>Minimum</small><b>${rm.reorder ? fmtQ(rm.reorder) : '—'}</b></div><div><small>Open batches need</small><b>${fmtQ(need)}</b></div><div><small>Left after</small><b class="${after < 0 ? 'neg' : ''}" style="${after < 0 ? 'color:var(--bad-ink)' : ''}">${fmtQ(after)}</b></div>${can().costs && rm.cost !== '' && rm.cost !== undefined ? `<div><small>Standard cost</small><b>${money(rm.cost)}</b></div>` : ''}</div></div>
     ${batches.length ? `<div class="section"><h3>Open batches that need it</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Batch</th><th>Product</th><th class="num">Needed</th><th class="num">Issued</th><th class="num">To issue</th></tr></thead><tbody>
@@ -2626,7 +2796,7 @@ function orderCheck(no) {
 function renderOrders() {
   setTitle('Product Library', 'Orders');
   const list = S.D.orders.slice().sort((a, b) => num(b.date) - num(a.date));
-  return `<div class="page-head"><div><p>Open orders from Orders &amp; Dispatch: does every product have a released BOM, and is there material for what isn’t in a batch yet?</p></div></div>
+  return `<div class="page-head"><div><p>Open orders from Orders &amp; Dispatch: does every product have a released BOM, and is there material for what isn’t in a batch yet?</p></div>${xlBtn('orders', { small: false })}</div>
     <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Date</th><th>Customer</th><th class="num">Lines</th><th>BOMs</th><th>Material for the rest</th></tr></thead><tbody>
     ${list.map(o => { const ls = S.by.olinesOf[o.no] || [], withB = ls.filter(l => S.by.released[U(l.fg)]).length, ch = orderCheck(o.no), left = ls.reduce((t, l) => t + orderLineState(l).left, 0);
       return `<tr data-act="go" data-h="${q('order', o.no)}"><td class="mono">${esc(o.no)}</td><td>${esc(day(o.date))}</td><td>${esc(o.customer)}</td><td class="num">${ls.length}</td><td>${withB === ls.length ? '<span class="ms ok">All released</span>' : `<span class="ms short">${ls.length - withB} missing</span>`}</td>
@@ -2639,7 +2809,7 @@ function renderOrder(r) {
   if (!o) return `<div class="card empty"><b>${esc(r.id)} isn’t open</b><p>Only open orders are shown here.</p><a class="btn btn-ghost" href="#/orders">Orders</a></div>`;
   const ls = S.by.olinesOf[o.no] || [], ch = orderCheck(o.no);
   return `<div class="card"><div class="phead"><div class="grow"><div class="code">${esc(o.no)}${o.po ? ' · PO ' + esc(o.po) : ''}</div><h3>${esc(o.customer)}</h3><div class="page-sub">${o.requiredBy ? `<span class="badge b-muted">Required by ${esc(day(o.requiredBy))}</span>` : ''}${o.priority ? `<span class="badge b-warn">${esc(o.priority)}</span>` : ''}</div></div>
-      <div class="acts"><a class="btn btn-ghost" href="${OD_URL}#/order/${encodeURIComponent(o.no)}" target="_blank" rel="noopener">${ico('cart')}Open in Orders &amp; Dispatch</a></div></div></div>
+      <div class="acts"><a class="btn btn-ghost" href="${OD_URL}#/order/${encodeURIComponent(o.no)}" target="_blank" rel="noopener">${ico('cart')}Open in Orders &amp; Dispatch</a>${xlBtn('order', { small: false, arg: o.no, title: 'Lines and material, as Excel' })}</div></div></div>
     <div class="section"><h3>Lines</h3><div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th>Product</th><th class="num">Qty</th><th>Batches</th><th class="num">Not in a batch</th><th>BOM</th></tr></thead><tbody>
       ${ls.map(l => { const s = orderLineState(l), bs = S.by.batchesOfLine[l.id] || []; return `<tr data-act="go" data-h="${q('product', l.fg)}"><td>${esc(l.lineNo)}</td><td><span class="code">${esc(l.fg)}</span><span class="cell-note">${esc(l.name || productName(l.fg))}</span></td><td class="num">${fmtNum(l.qty)}</td>
         <td>${bs.map(b => `<a class="mono" href="${q('batch', b.no)}">${esc(b.no)}</a> <span class="muted">(${fmtNum(b.qty)})</span>`).join(', ')}</td><td class="num">${s.left ? fmtNum(s.left) : ''}</td><td>${s.rel ? bomBadge(s.rel) : '<span class="ms short">No BOM</span>'}</td></tr>`; }).join('')}
@@ -2655,6 +2825,7 @@ function renderOrder(r) {
 function drawingTable(list, tid) {
   const k = can();
   list = sortRows(tid, list.slice().sort((a, b) => azCmp(a.Drawing_No, b.Drawing_No) || azCmp(b.Rev, a.Rev)), (d, key) => ({ no: d.Drawing_No, title: d.Title, rev: d.Rev, status: d.Status, fg: d.FG_Codes, uploaded: num(d.Released_At || d.Uploaded_At) }[key]));
+  S.xl['drw:' + tid] = list;
   return `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr>${thSort(tid, 'no', 'Drawing no.')}${thSort(tid, 'title', 'Title')}${thSort(tid, 'rev', 'Rev')}${thSort(tid, 'status', 'Status')}${thSort(tid, 'fg', 'Products')}<th class="num">Sheets</th>${thSort(tid, 'uploaded', 'Date')}</tr></thead><tbody>
     ${list.map(d => `<tr data-act="open-drawing" data-id="${esc(d.Drawing_ID)}"><td class="code">${esc(d.Drawing_No)}</td><td class="wrap">${esc(d.Title)}</td><td><span class="rev-tag">${esc(d.Rev)}</span></td><td><span class="badge ${{ Released: 'b-ok', Draft: 'b-muted', Superseded: 'b-muted' }[d.Status] || 'b-muted'}">${esc(d.Status)}</span></td>
       <td class="wrap" style="font-size:12px">${splitFg(d.FG_Codes).map(f => `<span class="mono">${esc(f)}</span>`).join(', ')}</td><td class="num">${esc(d.Sheets || '')}</td><td>${esc(day(d.Released_At || d.Uploaded_At))}</td></tr>`).join('') || empty(k.edit ? 'No drawings yet — upload the first one.' : 'No drawings yet.', 7)}
@@ -2666,7 +2837,7 @@ function renderDrawings(r) {
   let list = S.D.drawings.filter(d => f === 'all' || (f === 'released' ? d.Status === 'Released' : d.Status === 'Draft'));
   list = list.filter(d => matches([d.Drawing_No, d.Title, d.FG_Codes, d.Rev].join(' '), S.view.dsearch));
   return `<div class="page-head"><div><p>The drawing register: released drawings by revision, as PDF. ${k.drafts ? 'Drafts are seen only by Design and those who release.' : ''}</p></div>
-      ${k.edit ? `<button class="btn btn-primary" data-act="new-drawing">${ico('upload')}Upload a drawing</button>` : ''}</div>
+      <div class="head-acts">${xlBtn('drawings', { small: false })}${k.edit ? `<button class="btn btn-primary" data-act="new-drawing">${ico('upload')}Upload a drawing</button>` : ''}</div></div>
     <div class="toolbar">${listSearch('drwSearch', 'dsearch', 'Find a drawing or product')}${k.drafts ? `<div class="seg">${[['released', 'Released'], ['draft', 'Drafts'], ['all', 'All']].map(s => `<button class="${f === s[0] ? 'on' : ''}" data-act="dfilter" data-v="${s[0]}">${s[1]}</button>`).join('')}</div>` : ''}</div>
     ${drawingTable(list, 'drw')}`;
 }
@@ -3450,20 +3621,8 @@ async function fillBomWorkbook(ExcelJS, bytes, d) {
    BOM AS EXCEL — the library layout, filled here (xlsx.js) from the
    template the server keeps.
    ========================================================================= */
-const EXCELJS_URL = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
-let _excelJs = null;
-function loadExcelJs() {
-  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
-  if (_excelJs) return _excelJs;
-  _excelJs = new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = EXCELJS_URL; s.async = true;
-    s.onload = () => (window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error('The Excel library didn’t load.')));
-    s.onerror = () => { _excelJs = null; reject(new Error('The Excel library couldn’t load — check the connection and try again.')); };
-    document.head.appendChild(s);
-  });
-  return _excelJs;
-}
+// The same loader as every other Excel download (shared/calgas-xlsx.js).
+function loadExcelJs() { return cxLoad(); }
 async function bomTemplate() {
   if (S.xlTpl) return S.xlTpl;
   const t = await api('getBomTemplate', {});
@@ -3729,6 +3888,173 @@ afterRender.generate = () => {
       document.querySelectorAll('[data-gp]').forEach(inp => { const x = getPath(v, inp.dataset.gp); inp.value = x === undefined ? '' : x; });
     } catch (x) { e.textContent = x.message; }
   }, 400));
+};
+
+/* =========================================================================
+   EXCEL DOWNLOADS (web 1.3.0) — every page and section, as shown (filters,
+   search, sort). A BOM itself still downloads in the BOM library's own
+   layout (xlsx.js); everything else uses the shared exporter
+   (shared/calgas-xlsx.js). Costs only for those who see costs.
+   ========================================================================= */
+const XLP_ACCENT = '8A6A16';
+S.xl = S.xl || {};
+function xlBtn(key, opts) {
+  opts = opts || {};
+  return `<button class="btn btn-ghost ${opts.small === false ? '' : 'btn-sm'} xl-btn" data-act="xl" data-k="${esc(key)}"${opts.arg ? ` data-a="${esc(opts.arg)}"` : ''} title="${esc(opts.title || 'Download as Excel')}">${ico('download')}${esc(opts.label || 'Excel')}</button>`;
+}
+ACT.xl = (el) => {
+  const make = XLP[el.dataset.k]; if (!make) return;
+  const book = make(el.dataset.a);
+  if (!book) return;
+  cxDownload(Object.assign({ app: 'Product Library', accent: XLP_ACCENT, by: (S.session && S.session.name) || '' }, book), el);
+};
+const CK_ORDER = { out: 0, short: 1, nocode: 2, low: 3, ok: 4, made: 5, done: 6 };
+// The material check, as checkTable shows it (worst first).
+const xlCheckCols = (opts) => {
+  opts = opts || {};
+  const iss = !opts.noIssued;
+  return [{ label: 'Item code', key: 'code', type: 'code' }, { label: 'Description', key: 'desc', wrap: true }, { label: 'Unit', key: 'unit' },
+    { label: 'Per capacitor', get: r => r.perCap, type: 'num' }, { label: 'Needed', key: 'need', type: 'num' },
+    { label: 'Issued', get: r => r.issued || '', type: 'num', hide: !iss }, { label: 'To issue', get: r => r.made ? '' : r.toIssue, type: 'num', hide: !iss },
+    { label: 'In stock', get: r => r.rm && !r.made ? r.stock : '', type: 'num' }, { label: opts.heldLabel || 'Held for other batches', get: r => r.held || '', type: 'num' },
+    { label: 'Left after', get: r => r.rm && !r.made && r.st !== 'done' ? r.after : '', type: 'num' }, { label: 'Short by', get: r => r.short || '', type: 'num' },
+    { label: 'Status', key: 'label' }, { label: 'Development code', get: r => S.by.devOnly[U(r.code)] || (S.by.rm[U(r.code)] || {}).dev ? 'Dev' : '' }];
+};
+const xlCheckRows = (rows) => (rows || []).slice().sort((a, b) => CK_ORDER[a.st] - CK_ORDER[b.st] || a.n - b.n);
+// A BOM's items with stock, and costs for those allowed.
+const xlBomCols = () => {
+  const costs = can().costs;
+  const stock = (l) => S.by.rm[U(l.code)];
+  return [{ label: 'S. No.', key: 'n', type: 'int' }, { label: 'Item code', key: 'code', type: 'code' }, { label: 'Description', key: 'desc', wrap: true }, { label: 'Unit', key: 'unit' },
+    { label: 'Qty per capacitor', key: 'qty', type: 'num' }, { label: 'In stock', get: l => (stock(l) || {}).balance, type: 'num' },
+    { label: 'Stock', get: l => isElement(l) ? 'Made in-house' : !stock(l) ? (U(l.code) === 'TBC' || !l.code ? 'No RM code yet' : 'Not in RM Master') : num(stock(l).balance) <= 0 ? 'Out of stock' : num(stock(l).reorder) > 0 && num(stock(l).balance) <= num(stock(l).reorder) ? 'Low' : 'In stock' },
+    { label: 'Rate (₹)', get: l => cost(U(l.code)), type: 'money', hide: !costs }, { label: 'Cost per capacitor (₹)', get: l => cost(U(l.code)) === null ? '' : cost(U(l.code)) * num(l.qty), type: 'money', total: true, hide: !costs },
+    { label: 'Remarks', key: 'remarks', wrap: true }];
+};
+const xlBatchCols = () => [{ label: 'Batch', key: 'no', type: 'code' }, { label: 'Opened', key: 'created', type: 'date' }, { label: 'FG code', key: 'fg', type: 'code' },
+  { label: 'Product', get: b => b.name || productName(b.fg) }, { label: 'Customer', key: 'customer' }, { label: 'Qty', key: 'qty', type: 'int', total: true }, { label: 'Order', key: 'orderNo', type: 'code' },
+  { label: 'Status', get: b => b.status + (b.onHold ? ' (on hold)' : '') }, { label: 'BOM', get: b => { const m = batchBom(b); return m ? 'Rev ' + m.Rev : 'No BOM'; } }, { label: 'Material', get: b => batchState(b).label }];
+const xlDrawingCols = () => [{ label: 'Drawing no.', key: 'Drawing_No', type: 'code' }, { label: 'Title', key: 'Title', wrap: true }, { label: 'Rev', key: 'Rev' }, { label: 'Status', key: 'Status' },
+  { label: 'Products', get: d => splitFg(d.FG_Codes), wrap: true }, { label: 'Sheets', key: 'Sheets', type: 'int' }, { label: 'Released', key: 'Released_At', type: 'date' }, { label: 'Uploaded', key: 'Uploaded_At', type: 'date' }];
+const xlPlanCols = (orders) => [{ label: 'Item code', key: 'code', type: 'code' }, { label: 'Description', key: 'desc', wrap: true }, { label: 'Unit', key: 'unit' },
+  { label: 'For open batches', key: 'need', type: 'num' }, { label: 'For open orders', get: r => r.ord || '', type: 'num', hide: !orders }, { label: 'Total needed', key: 'total', type: 'num' },
+  { label: 'In stock', get: r => r.rm ? r.stock : '', type: 'num' }, { label: 'Left after', get: r => r.rm ? r.after : '', type: 'num' }, { label: 'Minimum', get: r => r.reorder || '', type: 'num' },
+  { label: 'Short by', get: r => r.short || '', type: 'num' }, { label: 'Status', key: 'label' }, { label: 'Development code', get: r => S.by.devOnly[U(r.code)] || (S.by.rm[U(r.code)] || {}).dev ? 'Dev' : '' },
+  { label: 'For', get: r => Array.from(new Set(r.from)).join(', '), wrap: true }];
+const xlOverviewBatches = () => S.by.openBatches.map(b => ({ b, s: batchState(b) }))
+  .sort((a, b) => ({ short: 0, none: 1, nocode: 2, low: 3, ok: 4, done: 5 }[a.s.st] - { short: 0, none: 1, nocode: 2, low: 3, ok: 4, done: 5 }[b.s.st]) || num(a.b.created) - num(b.b.created)).map(x => x.b);
+const xlNeedBom = () => {
+  const out = [], seen = {};
+  S.by.openBatches.forEach(b => { if (!batchBom(b)) { const k = U(b.fg); if (!seen[k]) { seen[k] = { fg: b.fg, name: productName(b.fg) || b.name, why: [] }; out.push(seen[k]); } seen[k].why.push('batch ' + b.no); } });
+  if (can().orders) S.D.olines.forEach(l => { const k = U(l.fg); if (!S.by.released[k]) { if (!seen[k]) { seen[k] = { fg: l.fg, name: productName(l.fg) || l.name, why: [] }; out.push(seen[k]); } seen[k].why.push('order ' + l.orderNo); } });
+  return out;
+};
+const xlBomList = (list) => list.map(b => Object.assign({}, b, { _items: bomLines(b).length }));
+const xlBomListCols = [{ label: 'FG code', key: 'FG_Code', type: 'code' }, { label: 'Product', key: 'Product_Name', wrap: true }, { label: 'Rev', key: 'Rev' }, { label: 'Status', key: 'Status' },
+  { label: 'Items', key: '_items', type: 'int' }, { label: 'BOM date', get: b => bomDate(b.BOM_Date) }, { label: 'Prepared by', get: b => nameOf(b.Created_By) }, { label: 'Prepared', key: 'Created_At', type: 'date' },
+  { label: 'Sent for review', key: 'Submitted_At', type: 'date' }, { label: 'Released by', get: b => b.Released_At ? nameOf(b.Released_By) : '' }, { label: 'Released', key: 'Released_At', type: 'date' },
+  { label: 'What changed', key: 'Change_Note', wrap: true }, { label: 'Sent back because', key: 'Return_Note', wrap: true }];
+const XLP = {
+  // ----- Overview -----
+  'ov-batches': () => ({ file: 'Open_batches_material', sheets: [{ name: 'Open batches', title: 'Open batches: is the material there?', sub: 'Checked against stock now, after what earlier batches still need', rows: xlOverviewBatches(), cols: xlBatchCols() }] }),
+  'ov-short': () => ({ file: 'Short_for_open_batches', sheets: [{ name: 'Short', title: 'Short for the open batches', sub: 'Stock now, less what all open batches still need', rows: planRows('batches').filter(r => r.st === 'short' || r.st === 'out'), cols: xlPlanCols(false) }] }),
+  'ov-needbom': () => ({ file: 'Needs_a_BOM', sheets: [{ name: 'Needs a BOM', title: 'Being made or ordered, with no released BOM', rows: xlNeedBom(), cols: [{ label: 'FG code', key: 'fg', type: 'code' }, { label: 'Product', key: 'name' }, { label: 'For', get: x => x.why.join(', '), wrap: true }] }] }),
+  'ov-review': () => ({ file: 'BOMs_in_review_and_drafts', sheets: [{ name: 'Review and drafts', title: can().release ? 'Waiting for review, and drafts' : 'Drafts', rows: xlBomList(S.D.boms.filter(b => b.Status === 'In review').concat(S.D.boms.filter(b => b.Status === 'Draft'))), cols: xlBomListCols }] }),
+  overview: () => {
+    const sheets = [].concat(XLP['ov-batches']().sheets, XLP['ov-short']().sheets, XLP['ov-needbom']().sheets, can().drafts ? XLP['ov-review']().sheets : []);
+    return { file: 'Product_Library_overview', sheets };
+  },
+  // ----- Products -----
+  products: () => {
+    const k = can(), rows = S.xl.products || [];
+    const f = { all: 'All', made: k.orders ? 'Made or ordered' : 'Being made', bom: 'With BOM', nobom: 'No BOM', drafts: 'Drafts', dev: 'Development' }[S.view.productFilter] || 'All';
+    return { file: 'Products_' + f, sheets: [{ name: 'Products', title: 'Products', sub: ['Showing: ' + f, S.view.search ? 'search “' + S.view.search + '”' : ''].filter(Boolean).join(', '), rows, cols: [
+      { label: 'FG ID', key: 'fgId', type: 'code' }, { label: 'FG code', key: 'code', type: 'code' }, { label: 'Product', key: 'name', wrap: true }, { label: 'Customer', key: 'customer' },
+      { label: 'Family', key: 'family' }, { label: 'Stage', key: 'stage' },
+      { label: 'Released BOM', get: p => { const r = S.by.released[U(p.code)]; return r ? 'Rev ' + r.Rev : ''; } }, { label: 'Released on', get: p => (S.by.released[U(p.code)] || {}).Released_At, type: 'date' },
+      { label: 'BOM items', get: p => { const r = S.by.released[U(p.code)]; return r ? bomLines(r).length : ''; }, type: 'int' },
+      { label: 'Draft / in review', get: p => { const o = S.by.open[U(p.code)]; return o ? 'Rev ' + o.Rev + ' ' + o.Status.toLowerCase() : ''; }, hide: !k.drafts },
+      { label: 'Drawings', get: p => (S.by.drawingsOf[U(p.code)] || []).filter(d => d.Status === 'Released').length || '', type: 'int', hide: !k.drawings },
+      { label: 'Open batches', get: p => (S.by.batchesOf[U(p.code)] || []).filter(b => b.status === 'Open').length || '', type: 'int', total: true },
+      { label: 'On open orders', get: p => (S.by.olinesOfFg[U(p.code)] || []).reduce((t, l) => t + num(l.qty), 0) || '', type: 'int', total: true, hide: !k.orders },
+      { label: 'Active', get: p => p.active === false ? 'No' : 'Yes' }] }] };
+  },
+  // ----- One product, each section or all of it -----
+  'prod-bom': (fg) => { const rel = S.by.released[U(fg)]; return rel && { file: 'BOM_with_stock_' + fg, sheets: [{ name: 'BOM Rev ' + rel.Rev, title: fg + ' · BOM Rev ' + rel.Rev + ' with stock now', sub: rel.Product_Name, rows: bomLines(rel), cols: xlBomCols() }] }; },
+  'prod-check': (fg) => {
+    const rel = S.by.released[U(fg)]; if (!rel || !S.view.checkQty) return null;
+    const rows = xlCheckRows(checkRows(needsFor(rel, S.view.checkQty, {}), S.by.heldAll));
+    return { file: 'Material_check_' + fg + '_' + S.view.checkQty, sheets: [{ name: 'Material for ' + S.view.checkQty, title: 'Is there material for ' + S.view.checkQty + ' × ' + fg + '?', sub: 'Against stock now, after what the open batches still need · ' + summarize(rows).label, rows, cols: xlCheckCols({ noIssued: true }) }] };
+  },
+  'prod-revs': (fg) => ({ file: 'BOM_revisions_' + fg, sheets: [{ name: 'Revisions', title: fg + ' · BOM revisions', rows: xlBomList((S.by.bomsOf[U(fg)] || []).filter(b => can().drafts || b.Status === 'Released' || b.Status === 'Superseded')), cols: xlBomListCols }] }),
+  'prod-drw': (fg) => ({ file: 'Drawings_' + fg, sheets: [{ name: 'Drawings', title: fg + ' · drawings', rows: (S.xl['drw:pdrw'] || []), cols: xlDrawingCols() }] }),
+  'prod-batches': (fg) => ({ file: 'Batches_' + fg, sheets: [{ name: 'Batches', title: fg + ' · batches', rows: (S.by.batchesOf[U(fg)] || []).slice().sort((a, b) => num(b.created) - num(a.created)), cols: xlBatchCols() }] }),
+  'prod-orders': (fg) => ({ file: 'Open_orders_' + fg, sheets: [{ name: 'On open orders', title: fg + ' · on open orders', rows: S.by.olinesOfFg[U(fg)] || [], cols: [
+    { label: 'Order', key: 'orderNo', type: 'code' }, { label: 'Customer', get: l => (S.by.order[l.orderNo] || {}).customer }, { label: 'Qty', key: 'qty', type: 'int', total: true },
+    { label: 'In batches', get: l => (S.by.batchesOfLine[l.id] || []).reduce((t, b) => t + num(b.qty), 0), type: 'int', total: true }, { label: 'Required by', get: l => (S.by.order[l.orderNo] || {}).requiredBy, type: 'date' }] }] }),
+  product: (fg) => {
+    const k = can(), sheets = [];
+    const add = (key, ok) => { if (!ok) return; const b = XLP[key](fg); if (b) sheets.push.apply(sheets, b.sheets); };
+    add('prod-bom', true); add('prod-check', true); add('prod-revs', (S.by.bomsOf[U(fg)] || []).length); add('prod-drw', k.drawings); add('prod-batches', (S.by.batchesOf[U(fg)] || []).length); add('prod-orders', k.orders && (S.by.olinesOfFg[U(fg)] || []).length);
+    return { file: 'Product_' + fg, sheets };
+  },
+  // ----- Batches and a batch -----
+  batches: () => {
+    const f = { open: 'Open', done: 'Finished lately', all: 'All' }[S.view.batchFilter] || 'All';
+    return { file: 'Batches_' + f, sheets: [{ name: 'Batches', title: 'Batches', sub: ['Showing: ' + f, S.view.bsearch ? 'search “' + S.view.bsearch + '”' : ''].filter(Boolean).join(', '), rows: S.xl.batches || [], cols: xlBatchCols() }] };
+  },
+  batch: (no) => {
+    const b = S.by.batch[U(no)]; if (!b) return null;
+    const bom = batchBom(b), sub = [b.fg, b.name || productName(b.fg), fmtNum(b.qty) + ' capacitors', b.orderNo ? 'order ' + b.orderNo : '', bom ? 'BOM Rev ' + bom.Rev : 'no released BOM', b.status].filter(Boolean).join(' · ');
+    const sheets = [];
+    if (bom && b.status === 'Open') sheets.push({ name: 'What to issue', title: 'Batch ' + b.no + ' · what to issue', sub, rows: xlCheckRows(batchCheck(b)), cols: xlCheckCols({ heldLabel: 'Held by earlier batches' }) });
+    else if (bom) sheets.push({ name: 'BOM used', title: 'Batch ' + b.no + ' · BOM used', sub, rows: bomLines(bom), cols: xlBomCols().filter(c => !/₹/.test(c.label)) });
+    const issued = S.D.issued[U(b.no)] || {}, inBom = {}; (bom ? bomLines(bom) : []).forEach(l => { inBom[U(l.code)] = 1; });
+    const extra = Object.keys(issued).filter(c => !inBom[c]).map(c => ({ code: c, name: (S.by.rm[c] || {}).name || '', unit: (S.by.rm[c] || {}).unit || '', qty: issued[c] }));
+    if (extra.length) sheets.push({ name: 'Issued, not in the BOM', title: 'Batch ' + b.no + ' · issued, not in the BOM', rows: extra, cols: [{ label: 'Item code', key: 'code', type: 'code' }, { label: 'Description', key: 'name' }, { label: 'Unit', key: 'unit' }, { label: 'Issued', key: 'qty', type: 'num' }] });
+    if (!sheets.length) sheets.push({ name: 'Batch', title: 'Batch ' + b.no, sub, rows: [], cols: [{ label: 'Item code' }], empty: 'No released BOM for ' + b.fg + ' yet.' });
+    return { file: 'Batch_' + b.no, sheets };
+  },
+  // ----- Material plan -----
+  plan: () => {
+    const k = can(), scope = k.orders ? S.view.planScope : 'batches';
+    return { file: scope === 'orders' ? 'Material_plan_batches_and_orders' : 'Material_plan', sheets: [{ name: 'Material plan', title: 'Material plan',
+      sub: [scope === 'orders' ? 'Open batches and open order quantities not in a batch yet' : 'Open batches', S.view.psearch ? 'search “' + S.view.psearch + '”' : ''].filter(Boolean).join(', '),
+      rows: S.xl.plan || [], cols: xlPlanCols(scope === 'orders') }] };
+  },
+  // ----- An RM code -----
+  rm: (code) => {
+    const c = U(code), rm = S.by.rm[c]; if (!rm) return null;
+    const batches = S.by.openBatches.map(b => ({ b, x: (S.by.needs[U(b.no)] || []).find(x => x.k === c) })).filter(o => o.x && !o.x.made);
+    const used = (S.by.usedIn[c] || []).slice().sort((a, b) => azCmp(a.bom.FG_Code, b.bom.FG_Code));
+    const sub = [rm.name, fmtQ(rm.balance) + ' ' + rm.unit + ' in stock', rm.reorder ? 'minimum ' + fmtQ(rm.reorder) : '', rm.dev ? 'development code' : ''].filter(Boolean).join(' · ');
+    return { file: 'RM_' + c, sheets: [
+      { name: 'Open batches', title: c + ' · open batches that need it', sub, rows: batches, cols: [{ label: 'Batch', get: o => o.b.no, type: 'code' }, { label: 'FG code', get: o => o.b.fg, type: 'code' },
+        { label: 'Product', get: o => o.b.name || productName(o.b.fg) }, { label: 'Needed', get: o => o.x.need, type: 'num', total: true }, { label: 'Issued', get: o => o.x.issued || '', type: 'num', total: true }, { label: 'To issue', get: o => o.x.toIssue, type: 'num', total: true }] },
+      { name: 'Used in', title: c + ' · used in', sub, rows: used, cols: [{ label: 'FG code', get: u => u.bom.FG_Code, type: 'code' }, { label: 'Product', get: u => u.bom.Product_Name }, { label: 'BOM', get: u => 'Rev ' + u.bom.Rev },
+        { label: 'Per capacitor', get: u => u.line.qty, type: 'num' }, { label: 'Unit', get: u => u.line.unit }] }] };
+  },
+  // ----- Orders and an order -----
+  orders: () => ({ file: 'Open_orders', sheets: [{ name: 'Open orders', title: 'Open orders: BOMs and material', rows: S.D.orders.slice().sort((a, b) => num(b.date) - num(a.date)), cols: [
+    { label: 'Order', key: 'no', type: 'code' }, { label: 'Date', key: 'date', type: 'date' }, { label: 'Customer', key: 'customer' }, { label: 'Customer PO', key: 'po' }, { label: 'Required by', key: 'requiredBy', type: 'date' },
+    { label: 'Lines', get: o => (S.by.olinesOf[o.no] || []).length, type: 'int' },
+    { label: 'Lines without a released BOM', get: o => (S.by.olinesOf[o.no] || []).filter(l => !S.by.released[U(l.fg)]).length, type: 'int' },
+    { label: 'Not in a batch yet (pcs)', get: o => (S.by.olinesOf[o.no] || []).reduce((t, l) => t + orderLineState(l).left, 0), type: 'int', total: true },
+    { label: 'Material for the rest', get: o => { const ls = S.by.olinesOf[o.no] || [], left = ls.reduce((t, l) => t + orderLineState(l).left, 0), ch = orderCheck(o.no); return left ? summarize(ch.rows.length ? ch.rows : ch.missing ? null : []).label : 'All in batches'; } }] }] }),
+  order: (no) => {
+    const o = S.by.order[no]; if (!o) return null;
+    const ls = S.by.olinesOf[o.no] || [], ch = orderCheck(o.no), sub = [o.customer, o.po ? 'PO ' + o.po : '', o.requiredBy ? 'required by ' + day(o.requiredBy) : ''].filter(Boolean).join(' · ');
+    return { file: 'Order_' + no, sheets: [
+      { name: 'Lines', title: 'Order ' + no, sub, rows: ls, cols: [{ label: '#', key: 'lineNo', type: 'int' }, { label: 'FG code', key: 'fg', type: 'code' }, { label: 'Product', get: l => l.name || productName(l.fg) },
+        { label: 'Qty', key: 'qty', type: 'int', total: true }, { label: 'Batches', get: l => (S.by.batchesOfLine[l.id] || []).map(b => b.no + ' (' + b.qty + ')') },
+        { label: 'Not in a batch', get: l => orderLineState(l).left || '', type: 'int', total: true }, { label: 'BOM', get: l => { const s = orderLineState(l); return s.rel ? 'Rev ' + s.rel.Rev : 'No BOM'; } }] },
+      { name: 'Material for the rest', title: 'Order ' + no + ' · material for what isn’t in a batch yet', sub: ch.missing ? ch.missing + ' line(s) without a released BOM are not counted' : '', rows: xlCheckRows(ch.rows), cols: xlCheckCols({ noIssued: true, heldLabel: 'Held for open batches' }) }] };
+  },
+  // ----- Drawings -----
+  drawings: () => {
+    const f = { released: 'Released', draft: 'Drafts', all: 'All' }[can().drafts ? S.view.drawingFilter : 'released'] || 'Released';
+    return { file: 'Drawings_' + f, sheets: [{ name: 'Drawings', title: 'Drawing register', sub: ['Showing: ' + f, S.view.dsearch ? 'search “' + S.view.dsearch + '”' : ''].filter(Boolean).join(', '), rows: S.xl['drw:drw'] || [], cols: xlDrawingCols() }] };
+  }
 };
 
 /* =========================================================================
