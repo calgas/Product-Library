@@ -1,5 +1,5 @@
 {
-  "name": "CALGAS Product Library",
+  "name": "Product Library",
   "short_name": "Products",
   "description": "Every product's BOM by revision and its drawings, with the material check for each batch: what is in stock, low or short.",
   "start_url": "./index.html",
