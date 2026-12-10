@@ -24,13 +24,13 @@
 // of being stuck on an old cached one. Keep this in step with APP_VERSION
 // in index.html.
 const CACHE_PREFIX = 'product-library-shell-';
-const CACHE_VERSION = CACHE_PREFIX + 'v4';
+const CACHE_VERSION = CACHE_PREFIX + 'v5';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
-  'https://calgas.github.io/Stock-Management/logo/icon-192.png',
-  'https://calgas.github.io/Stock-Management/logo/icon-512.png'
+  './icons/icon-192.png',
+  './icons/icon-512.png'
 ];
 
 self.addEventListener('install', (e) => {
